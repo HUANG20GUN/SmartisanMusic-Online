@@ -185,7 +185,6 @@ internal fun OnlineMusicPage(
 
         // 把歌单与曲目同步到本地库，播放列表/歌曲/专辑等原生页面随之可见。
         // 后台执行，不阻塞当前页面的列表加载。
-        scope.launch { runCatching { OnlineLibrarySync.sync(context.applicationContext) } }
 
         val fetchedPlaylists = runCatching { NetEaseApi.myPlaylists() }.getOrNull()
         val fetchedLiked = runCatching { NetEaseApi.likedIds() }.getOrDefault(emptySet())
