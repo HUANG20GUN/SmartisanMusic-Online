@@ -1,7 +1,6 @@
 package com.smartisan.music.online
 
-import android.graphics.BitmapFactory
-import android.util.Base64
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import com.smartisan.music.R
 import com.smartisan.music.data.favorite.FavoriteSongsRepository
 import com.smartisan.music.playback.LocalPlaybackController
@@ -49,9 +51,11 @@ import com.smartisan.music.ui.components.SmartisanTitleBar
 import com.smartisan.music.ui.components.SmartisanTitleBarAction
 import com.smartisan.music.ui.components.smartisanClick
 import com.smartisan.music.ui.songs.SmartisanSongRow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val OnlineAccent = Color(0xFF9E2B25)
 private val OnlineSecondaryText = Color(0xFF8A8A8A)
@@ -88,10 +92,13 @@ internal fun OnlineMusicPage(
             FavoriteSongsRepository.getInstance(context.applicationContext)
         }
 
-    var apiBaseInput by remember { mutableStateOf(NetEaseSession.apiBase) }
-    var configured by remember { mutableStateOf(NetEaseSession.isConfigured) }
     var loggedIn by remember { mutableStateOf(NetEaseSession.isLoggedIn) }
     var nickname by remember { mutableStateOf(NetEaseSession.nickname) }
+    var loginMode by remember { mutableIntStateOf(0) }
+    var phoneInput by remember { mutableStateOf("") }
+    var captchaInput by remember { mutableStateOf("") }
+    var captchaCooldown by remember { mutableIntStateOf(0) }
+    var sendingCaptcha by remember { mutableStateOf(false) }
     var qrBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var qrHint by remember { mutableStateOf("正在获取登录二维码…") }
     var loginAttempt by remember { mutableIntStateOf(0) }
@@ -110,25 +117,36 @@ internal fun OnlineMusicPage(
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val createdPlaylists = playlists.filter { it.isCreatedByMe && !it.isLikedPlaylist }
 
-    // 扫码登录：拿 key → 画二维码 → 每 3 秒轮询一次状态。
-    LaunchedEffect(active, configured, loggedIn, loginAttempt) {
-        if (!active || !configured || loggedIn) {
+    // 扫码登录：向网易云申请 unikey，二维码在本机绘制，每 3 秒轮询一次状态。
+    LaunchedEffect(active, loggedIn, loginAttempt, loginMode) {
+        if (!active || loggedIn || loginMode != 0) {
             return@LaunchedEffect
         }
         qrBitmap = null
-        qrHint = "正在获取登录二维码…"
+        qrHint = "正在向网易云申请登录二维码…"
         val key =
             runCatching { NetEaseApi.qrKey() }.getOrElse {
                 qrHint = "获取二维码失败：${it.message.orEmpty()}"
                 return@LaunchedEffect
             }
-        runCatching { NetEaseApi.qrImageBase64(key) }
-            .getOrNull()
-            ?.let { qrBitmap = decodeQrImage(it) }
+        qrBitmap =
+            withContext(Dispatchers.Default) {
+                buildQrBitmap("https://music.163.com/login?codekey=$key")
+            }
         qrHint = "打开网易云音乐 App，扫一扫登录"
+        var failures = 0
         while (true) {
             delay(3_000)
-            val status = runCatching { NetEaseApi.qrCheck(key) }.getOrNull() ?: continue
+            val status = runCatching { NetEaseApi.qrCheck(key) }.getOrNull()
+            if (status == null) {
+                failures += 1
+                if (failures >= 5) {
+                    qrHint = "网络异常，二维码已停止轮询，请点下方重新获取"
+                    return@LaunchedEffect
+                }
+                continue
+            }
+            failures = 0
             when (status) {
                 NetEaseApi.QrExpired -> {
                     qrHint = "二维码已过期，点下方重新获取"
@@ -148,8 +166,8 @@ internal fun OnlineMusicPage(
     }
 
     // 登录生效后校验会话并拉取数据，同时把红心状态与网易云对齐。
-    LaunchedEffect(active, configured, loggedIn, sessionChecked) {
-        if (!active || !configured || !loggedIn) {
+    LaunchedEffect(active, loggedIn, sessionChecked) {
+        if (!active || !loggedIn) {
             return@LaunchedEffect
         }
         loading = true
@@ -168,7 +186,7 @@ internal fun OnlineMusicPage(
         val fetchedLiked = runCatching { NetEaseApi.likedIds() }.getOrDefault(emptySet())
         val fetchedDaily = runCatching { NetEaseApi.dailySongs() }.getOrNull()
         if (fetchedPlaylists == null) {
-            errorText = "歌单加载失败，请检查接口地址是否可访问"
+            errorText = "歌单加载失败，请检查网络后重试"
         }
         playlists = fetchedPlaylists.orEmpty()
         likedIds = fetchedLiked
@@ -249,6 +267,60 @@ internal fun OnlineMusicPage(
         }
     }
 
+    // 验证码倒计时，到期自动归零
+    LaunchedEffect(captchaCooldown) {
+        if (captchaCooldown > 0) {
+            delay(1_000)
+            captchaCooldown -= 1
+        }
+    }
+
+    fun requestCaptcha() {
+        val phone = phoneInput.trim()
+        if (phone.length < 11) {
+            errorText = "请先填写 11 位手机号"
+            return
+        }
+        if (sendingCaptcha || captchaCooldown > 0) {
+            return
+        }
+        sendingCaptcha = true
+        errorText = null
+        scope.launch {
+            val ok = runCatching { NetEaseApi.sendCaptcha(phone) }.getOrDefault(false)
+            sendingCaptcha = false
+            if (ok) {
+                captchaCooldown = 60
+                statusText = "验证码已发送，请查收短信"
+            } else {
+                errorText = "验证码发送失败：网易云风控拦截，建议改用扫码登录"
+            }
+        }
+    }
+
+    fun loginWithCaptcha() {
+        val phone = phoneInput.trim()
+        val code = captchaInput.trim()
+        if (phone.length < 11 || code.length < 4) {
+            errorText = "请填写手机号与收到的验证码"
+            return
+        }
+        errorText = null
+        scope.launch {
+            statusText = "正在登录…"
+            val ok =
+                runCatching { NetEaseApi.loginByCaptcha(phone, code) }.getOrDefault(false)
+            statusText = null
+            if (ok) {
+                NetEaseKeepAlive.refreshSoon()
+                sessionChecked = false
+                loggedIn = true
+            } else {
+                errorText = "登录失败：验证码不正确或网易云风控拦截，建议改用扫码登录"
+            }
+        }
+    }
+
     fun toggleLike(song: NetEaseSong) {
         scope.launch {
             val target = song.id !in likedIds
@@ -286,7 +358,7 @@ internal fun OnlineMusicPage(
                 ),
             actions =
                 buildList {
-                    if (openedSection == null && configured && loggedIn) {
+                    if (openedSection == null && loggedIn) {
                         add(
                             SmartisanTitleBarAction(
                                 iconRes = R.drawable.standard_icon_refresh_selector,
@@ -299,22 +371,22 @@ internal fun OnlineMusicPage(
         )
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
-                !configured ->
-                    ApiAddressPanel(
-                        value = apiBaseInput,
-                        onValueChange = { apiBaseInput = it },
-                        onSave = {
-                            NetEaseSession.apiBase = apiBaseInput
-                            configured = NetEaseSession.isConfigured
-                            sessionChecked = false
-                        },
-                    )
                 !loggedIn ->
-                    QrLoginPanel(
+                    LoginPanel(
+                        mode = loginMode,
+                        onModeChange = { loginMode = it },
                         qrBitmap = qrBitmap,
                         hint = qrHint,
                         errorText = errorText,
                         onReload = { loginAttempt += 1 },
+                        phone = phoneInput,
+                        onPhoneChange = { phoneInput = it.filter(Char::isDigit).take(11) },
+                        captcha = captchaInput,
+                        onCaptchaChange = { captchaInput = it.filter(Char::isDigit).take(6) },
+                        cooldown = captchaCooldown,
+                        sending = sendingCaptcha,
+                        onSendCaptcha = { requestCaptcha() },
+                        onLoginByCaptcha = { loginWithCaptcha() },
                     )
                 openedSection == null ->
                     OnlineRootList(
@@ -398,59 +470,21 @@ internal fun OnlineMusicPage(
 }
 
 @Composable
-private fun ApiAddressPanel(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onSave: () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 40.dp),
-        verticalArrangement = Arrangement.Top,
-    ) {
-        BasicText(
-            text = "网易云接口地址",
-            style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Color.Black),
-        )
-        Spacer(Modifier.height(10.dp))
-        BasicText(
-            text = "在线功能需要一个本地运行的 NeteaseCloudMusicApi 服务。\n" +
-                "在电脑上运行 node app.js 后，把地址和端口填在这里，例如\n" +
-                "http://192.168.1.10:3000，手机与电脑需在同一网络。",
-            style = TextStyle(fontSize = 14.sp, color = OnlineSecondaryText),
-        )
-        Spacer(Modifier.height(24.dp))
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(fontSize = 16.sp, color = Color.Black),
-            modifier =
-                Modifier.fillMaxWidth()
-                    .background(Color.White)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-        )
-        Spacer(Modifier.height(24.dp))
-        Box(
-            Modifier.fillMaxWidth()
-                .background(OnlineAccent)
-                .clickable(onClick = onSave)
-                .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            BasicText(
-                text = "保存并连接",
-                style = TextStyle(fontSize = 16.sp, color = Color.White),
-            )
-        }
-    }
-}
-
-@Composable
-private fun QrLoginPanel(
+private fun LoginPanel(
+    mode: Int,
+    onModeChange: (Int) -> Unit,
     qrBitmap: ImageBitmap?,
     hint: String,
     errorText: String?,
     onReload: () -> Unit,
+    phone: String,
+    onPhoneChange: (String) -> Unit,
+    captcha: String,
+    onCaptchaChange: (String) -> Unit,
+    cooldown: Int,
+    sending: Boolean,
+    onSendCaptcha: () -> Unit,
+    onLoginByCaptcha: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -461,43 +495,142 @@ private fun QrLoginPanel(
             text = "登录网易云音乐",
             style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.Black),
         )
-        Spacer(Modifier.height(18.dp))
-        Box(
-            Modifier.size(220.dp).background(Color.White),
-            contentAlignment = Alignment.Center,
-        ) {
-            val bitmap = qrBitmap
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = "登录二维码",
-                    modifier = Modifier.size(200.dp),
-                )
-            } else {
-                BasicText(
-                    text = "二维码加载中",
-                    style = TextStyle(fontSize = 14.sp, color = OnlineSecondaryText),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(6.dp))
         BasicText(
-            text = hint,
-            style = TextStyle(fontSize = 15.sp, color = Color.Black),
+            text = "应用内直连网易云，不需要电脑，也不用填接口地址",
+            style = TextStyle(fontSize = 13.sp, color = OnlineSecondaryText),
         )
-        errorText?.let { text ->
-            Spacer(Modifier.height(8.dp))
-            BasicText(text = text, style = TextStyle(fontSize = 13.sp, color = OnlineAccent))
+        Spacer(Modifier.height(22.dp))
+        Row {
+            LoginModeTab(text = "扫码登录", selected = mode == 0) { onModeChange(0) }
+            Spacer(Modifier.width(30.dp))
+            LoginModeTab(text = "短信登录", selected = mode == 1) { onModeChange(1) }
         }
         Spacer(Modifier.height(22.dp))
-        Box(
-            Modifier.clickable(onClick = onReload).padding(horizontal = 20.dp, vertical = 10.dp)
-        ) {
+        if (mode == 0) {
+            Box(
+                Modifier.size(220.dp).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = qrBitmap
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "登录二维码",
+                        modifier = Modifier.size(200.dp),
+                    )
+                } else {
+                    BasicText(
+                        text = "二维码加载中",
+                        style = TextStyle(fontSize = 14.sp, color = OnlineSecondaryText),
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            BasicText(text = hint, style = TextStyle(fontSize = 15.sp, color = Color.Black))
+            errorText?.let { text ->
+                Spacer(Modifier.height(8.dp))
+                BasicText(text = text, style = TextStyle(fontSize = 13.sp, color = OnlineAccent))
+            }
+            Spacer(Modifier.height(20.dp))
+            Box(
+                Modifier.clickable(onClick = onReload)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                BasicText(
+                    text = "重新获取二维码",
+                    style = TextStyle(fontSize = 15.sp, color = OnlineAccent),
+                )
+            }
+        } else {
+            BasicTextField(
+                value = phone,
+                onValueChange = onPhoneChange,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 16.sp, color = Color.Black),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .background(Color.White)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(
+                    value = captcha,
+                    onValueChange = onCaptchaChange,
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 16.sp, color = Color.Black),
+                    modifier =
+                        Modifier.weight(1f)
+                            .background(Color.White)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                val blocked = cooldown > 0 || sending
+                Box(
+                    Modifier.background(if (blocked) Color(0xFFEDE8E0) else Color.White)
+                        .clickable(enabled = !blocked, onClick = onSendCaptcha)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    BasicText(
+                        text =
+                            when {
+                                sending -> "发送中"
+                                cooldown > 0 -> "${cooldown}s"
+                                else -> "发送验证码"
+                            },
+                        style =
+                            TextStyle(
+                                fontSize = 14.sp,
+                                color = if (blocked) OnlineSecondaryText else OnlineAccent,
+                            ),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(OnlineAccent)
+                    .clickable(onClick = onLoginByCaptcha)
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(text = "登录", style = TextStyle(fontSize = 16.sp, color = Color.White))
+            }
+            errorText?.let { text ->
+                Spacer(Modifier.height(10.dp))
+                BasicText(text = text, style = TextStyle(fontSize = 13.sp, color = OnlineAccent))
+            }
+            Spacer(Modifier.height(10.dp))
             BasicText(
-                text = "重新获取二维码",
-                style = TextStyle(fontSize = 15.sp, color = OnlineAccent),
+                text = "短信登录偶尔会被网易云风控拦下，扫码登录更稳",
+                style = TextStyle(fontSize = 12.sp, color = OnlineSecondaryText),
             )
         }
+    }
+}
+
+@Composable
+private fun LoginModeTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp),
+    ) {
+        BasicText(
+            text = text,
+            style =
+                TextStyle(
+                    fontSize = 15.sp,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    color = if (selected) OnlineAccent else OnlineSecondaryText,
+                ),
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier.width(44.dp)
+                .height(2.dp)
+                .background(if (selected) OnlineAccent else Color.Transparent)
+        )
     }
 }
 
@@ -718,11 +851,22 @@ private fun StatusBar(text: String, onDismiss: () -> Unit) {
     }
 }
 
-private fun decodeQrImage(raw: String): ImageBitmap? {
-    val payload = raw.substringAfter("base64,", raw)
+private fun buildQrBitmap(content: String): ImageBitmap? {
     return runCatching {
-        val bytes = Base64.decode(payload, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        val size = 512
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+        val pixels = IntArray(size * size)
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        for (y in 0 until size) {
+            val rowStart = y * size
+            for (x in 0 until size) {
+                pixels[rowStart + x] = if (matrix[x, y]) black else white
+            }
+        }
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+        bitmap.asImageBitmap()
     }.getOrNull()
 }
 

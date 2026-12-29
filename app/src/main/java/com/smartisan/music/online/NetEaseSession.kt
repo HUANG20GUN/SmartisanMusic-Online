@@ -11,7 +11,6 @@ import android.content.SharedPreferences
  */
 internal object NetEaseSession {
     private const val PreferencesName = "netease_session"
-    private const val KeyApiBase = "api_base"
     private const val KeyCookie = "cookie"
     private const val KeyUserId = "user_id"
     private const val KeyNickname = "nickname"
@@ -26,13 +25,6 @@ internal object NetEaseSession {
     }
 
     private fun prefs(): SharedPreferences? = preferences
-
-    /** 用户自建的 NeteaseCloudMusicApi 服务地址，例如 `http://192.168.1.10:3000`。 */
-    var apiBase: String
-        get() = prefs()?.getString(KeyApiBase, "").orEmpty().trimEnd('/')
-        set(value) {
-            prefs()?.edit()?.putString(KeyApiBase, normalizeBase(value))?.apply()
-        }
 
     var cookie: String
         get() = prefs()?.getString(KeyCookie, "").orEmpty()
@@ -52,9 +44,50 @@ internal object NetEaseSession {
             prefs()?.edit()?.putString(KeyNickname, value)?.apply()
         }
 
-    val isConfigured: Boolean get() = apiBase.isNotEmpty()
+    val isLoggedIn: Boolean get() = cookieValue(MusicUKey).isNotEmpty()
 
-    val isLoggedIn: Boolean get() = cookie.contains(MusicUKey)
+    /** 把 cookie 串拆成有序键值对；值里允许出现 `=`，只按第一个分隔。 */
+    fun cookiePairs(raw: String = cookie): LinkedHashMap<String, String> {
+        val result = LinkedHashMap<String, String>()
+        raw.split(';').forEach { segment ->
+            val part = segment.trim()
+            if (part.isEmpty()) return@forEach
+            val index = part.indexOf('=')
+            if (index <= 0) return@forEach
+            result[part.substring(0, index)] = part.substring(index + 1)
+        }
+        return result
+    }
+
+    fun cookieValue(name: String): String = cookiePairs()[name].orEmpty()
+
+    /**
+     * 合并服务端下发的 `Set-Cookie`。网易云登录成功后一次性下发 MUSIC_U、__csrf 等，
+     * 这里按名覆盖写入，保证后续请求带上新的凭证。
+     */
+    fun mergeSetCookies(setCookies: List<String>) {
+        if (setCookies.isEmpty()) return
+        val pairs = cookiePairs()
+        var changed = false
+        setCookies.forEach { header ->
+            val first = header.substringBefore(';')
+            val index = first.indexOf('=')
+            if (index <= 0) return@forEach
+            val name = first.substring(0, index).trim()
+            val value = first.substring(index + 1).trim()
+            if (name.isEmpty()) return@forEach
+            // 只接受凭证类 cookie，避免把路径/过期属性写进来
+            if (name.equals(MusicUKey, true) || name.equals(CsrfKey, true) ||
+                name.equals("NMTID", true) || name.startsWith("MUSIC_", true)
+            ) {
+                pairs[name] = value
+                changed = true
+            }
+        }
+        if (changed) {
+            cookie = pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+    }
 
     fun clearLogin() {
         prefs()?.edit()
@@ -64,17 +97,6 @@ internal object NetEaseSession {
             ?.apply()
     }
 
-    fun normalizeBase(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isEmpty()) {
-            return ""
-        }
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else {
-            "http://$trimmed"
-        }
-    }
-
     internal const val MusicUKey = "MUSIC_U"
+    internal const val CsrfKey = "__csrf"
 }

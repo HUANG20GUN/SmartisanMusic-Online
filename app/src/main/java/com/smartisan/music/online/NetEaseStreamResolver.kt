@@ -52,9 +52,13 @@ internal object NetEaseStreamResolver {
 
     private fun fetch(songId: Long): String? {
         val json = runCatching {
-            NetEaseHttp.getBlocking(
-                "song/url/v1",
-                mapOf("id" to songId.toString(), "level" to "exhigh"),
+            NetEaseHttp.postBlocking(
+                "song/enhance/player/url/v1",
+                mapOf(
+                    "ids" to "[$songId]",
+                    "level" to "exhigh",
+                    "encodeType" to "flac",
+                ),
             )
         }.getOrNull() ?: return null
         val array = json.optJSONArray("data")

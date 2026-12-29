@@ -7,11 +7,11 @@
 > - `online/` 包：扫码登录、每日推荐、我创建的歌单、我喜欢的音乐、红心收藏、在线播放地址即时解析、登录态保活。
 > - 「更多 → 在线音乐」入口，界面复用原版标题栏、列表行与黑胶播放页。
 > - ExoPlayer 挂 `ResolvingDataSource`，`netease://track/<id>` 在每次真正请求时解析成带签名的音频地址，避免长队列播放中途 403。
-> - 登录态三层保活：cookie 持久化、全量请求携带 cookie、每 15 分钟 `/login/refresh` 续期。
-> - 需要自建 [NeteaseCloudMusicApi](https://gitlab.com/Binaryify/NeteaseCloudMusicApi) 服务并在应用内填写地址，这是过渡方案，直连版后续跟进。
+> - 登录态三层保活：cookie 持久化、全量请求携带 cookie、每 15 分钟 `/weapi/login/token/refresh` 续期。
+> - **应用内直连 `music.163.com`**：weapi 加密（AES-CBC 双层 + RSA encSecKey）在设备本地完成，二维码由本机绘制，短信验证码登录也可用；不依赖任何自建服务，不需要电脑与手机同网，cookie 只存手机本地。
 > - 通过 GitHub Actions（`.github/workflows/android.yml`）构建 debug APK。
 >
-> 上游原本不含网络权限，本仓库为在线功能加入了 `INTERNET`，并开启 `usesCleartextTraffic` 以访问局域网接口服务。
+> 上游原本不含网络权限，本仓库为在线功能加入了 `INTERNET`；`usesCleartextTraffic` 保留用于封面等明文资源。
 >
 > 以下为上游 README 原文。
 

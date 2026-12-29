@@ -4,9 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * NeteaseCloudMusicApi 的业务封装。
+ * 网易云业务封装，全部走 `music.163.com` 的 weapi 路径。
  *
- * 除二维码 key 生成外，其余接口都在 cookie 失效时返回 `code=301`；调用方据此提示重新扫码。
+ * 除二维码 key 生成与短信验证码发送外，其余接口在 cookie 失效时返回 `code=301`；
+ * 调用方据此提示重新登录。
  */
 internal object NetEaseApi {
     const val CodeNeedLogin = 301
@@ -15,44 +16,77 @@ internal object NetEaseApi {
     const val QrScanned = 802
     const val QrAuthorized = 803
 
-    private const val UrlBatchSize = 100
+    private const val QrLoginType = "3"
     private const val DefaultQualityLevel = "exhigh"
+    private const val UrlBatchSize = 100
+    private const val SongDetailBatchSize = 500
+    private const val PlaylistTrackLimit = 1000
 
+    /** 申请二维码登录的 unikey；二维码内容由本地拼成 `music.163.com/login?codekey=<key>`。 */
     suspend fun qrKey(): String {
-        val json = NetEaseHttp.get("login/qr/key")
-        return json.getJSONObject("data").getString("unikey")
+        val json = NetEaseHttp.post("login/qrcode/unikey", mapOf("type" to QrLoginType))
+        val key = json.optString("unikey")
+        if (key.isBlank()) {
+            throw IllegalStateException("网易云没有返回二维码标识：${json.optInt("code", -1)}")
+        }
+        return key
     }
 
-    suspend fun qrImageBase64(key: String): String {
-        val json = NetEaseHttp.get("login/qr/create", mapOf("key" to key, "qrimg" to "true"))
-        return json.optJSONObject("data")?.optString("qrimg").orEmpty()
-    }
-
-    /** 返回二维码状态码；803 时顺带取到 cookie 并读出账号信息。 */
+    /** 返回二维码状态码；803 时 cookie 已由 HTTP 层写入本地，这里顺带读出账号信息。 */
     suspend fun qrCheck(key: String): Int {
-        val json = NetEaseHttp.get("login/qr/check", mapOf("key" to key))
+        val json =
+            NetEaseHttp.post(
+                "login/qrcode/client/login",
+                mapOf("key" to key, "type" to QrLoginType),
+            )
         val status = json.optInt("code", -1)
         if (status == QrAuthorized) {
-            val freshCookie = json.optString("cookie")
-            if (freshCookie.isNotBlank()) {
-                NetEaseSession.cookie = freshCookie
-            }
             runCatching { fetchAccount() }
         }
         return status
     }
 
+    /** 发送短信验证码；返回 true 表示网易云已受理（不代表稍后的登录一定成功）。 */
+    suspend fun sendCaptcha(phone: String): Boolean {
+        val json =
+            NetEaseHttp.post(
+                "sms/captcha/sent",
+                mapOf("cellphone" to phone, "ctcode" to "86"),
+            )
+        return json.optInt("code", 0) == 200
+    }
+
+    /** 验证码登录，成功后 cookie 由 HTTP 层写入本地。 */
+    suspend fun loginByCaptcha(phone: String, captcha: String): Boolean {
+        val json =
+            NetEaseHttp.post(
+                "w/login/cellphone",
+                mapOf(
+                    "type" to "1",
+                    "https" to "true",
+                    "phone" to phone,
+                    "countrycode" to "86",
+                    "captcha" to captcha,
+                    "rememberLogin" to "true",
+                ),
+            )
+        val ok = json.optInt("code", 0) == 200
+        if (ok) {
+            runCatching { fetchAccount() }
+        }
+        return ok
+    }
+
     suspend fun fetchAccount(): NetEaseAccount? {
-        val json = NetEaseHttp.get("user/account")
+        val json = NetEaseHttp.post("nuser/account/get")
         val account = json.optJSONObject("account") ?: return null
-        val profile = json.optJSONObject("profile")
         val userId = account.optLong("id", 0L)
-        val nickname =
-            profile?.optString("nickname").orEmpty()
-                .ifBlank { account.optString("userName") }
         if (userId <= 0L) {
             return null
         }
+        val profile = json.optJSONObject("profile")
+        val nickname =
+            profile?.optString("nickname").orEmpty().ifBlank { account.optString("userName") }
         NetEaseSession.userId = userId
         NetEaseSession.nickname = nickname
         return NetEaseAccount(userId = userId, nickname = nickname)
@@ -60,14 +94,15 @@ internal object NetEaseApi {
 
     /** 冷启动校验登录态是否仍然有效。 */
     suspend fun loginStatus(): Boolean {
-        val json = NetEaseHttp.get("login/status")
-        val account = json.optJSONObject("data")?.optJSONObject("account") ?: return false
-        val userId = account.optLong("id", 0L)
+        val json = NetEaseHttp.post("w/nuser/account/get")
+        val account = json.optJSONObject("account") ?: json.optJSONObject("data")?.optJSONObject("account")
+        val userId = account?.optLong("id", 0L) ?: 0L
         if (userId <= 0L) {
             return false
         }
         NetEaseSession.userId = userId
-        val profile = json.optJSONObject("data")?.optJSONObject("profile")
+        val profile =
+            json.optJSONObject("profile") ?: json.optJSONObject("data")?.optJSONObject("profile")
         val nickname = profile?.optString("nickname").orEmpty()
         if (nickname.isNotBlank()) {
             NetEaseSession.nickname = nickname
@@ -76,19 +111,24 @@ internal object NetEaseApi {
     }
 
     /**
-     * 刷新登录态：服务端会重新签发 cookie，把它写回本地就完成了续期。
+     * 刷新登录态：服务端会重新签发 cookie，HTTP 层收到后写回本地即完成续期。
      */
     suspend fun refreshLogin(): Boolean {
-        val json = NetEaseHttp.get("login/refresh")
-        val freshCookie = json.optString("cookie")
-        if (freshCookie.isNotBlank()) {
-            NetEaseSession.cookie = freshCookie
-        }
-        return json.optInt("code", 0) == 200
+        val json = NetEaseHttp.post("login/token/refresh")
+        return json.optInt("code", 0) == 200 && NetEaseSession.isLoggedIn
     }
 
     suspend fun myPlaylists(): List<NetEasePlaylist> {
-        val json = NetEaseHttp.get("user/playlist", mapOf("uid" to NetEaseSession.userId.toString()))
+        val json =
+            NetEaseHttp.post(
+                "user/playlist",
+                mapOf(
+                    "uid" to NetEaseSession.userId.toString(),
+                    "limit" to PlaylistTrackLimit.toString(),
+                    "offset" to "0",
+                    "includeVideo" to "false",
+                ),
+            )
         val array = json.optJSONArray("playlist") ?: return emptyList()
         val myUserId = NetEaseSession.userId
         return (0 until array.length()).mapNotNull { index ->
@@ -106,20 +146,59 @@ internal object NetEaseApi {
         }
     }
 
+    /**
+     * 歌单全部歌曲：先取详情里的 `trackIds`，再按 500 一批查歌曲详情。
+     *
+     * `playlist/detail` 只返回前若干首完整歌曲，大歌单必须走 `song/detail` 才能拿全。
+     */
     suspend fun playlistTracks(playlistId: Long): List<NetEaseSong> {
-        val json =
-            NetEaseHttp.get(
-                "playlist/track/all",
-                mapOf("id" to playlistId.toString(), "limit" to "1000"),
-            )
-        val array = json.optJSONArray("songs") ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            array.optJSONObject(index)?.toSong()
+        if (playlistId <= 0L) {
+            return emptyList()
         }
+        val detail =
+            NetEaseHttp.post(
+                "v6/playlist/detail",
+                mapOf("id" to playlistId.toString(), "n" to PlaylistTrackLimit.toString(), "s" to "8"),
+            )
+        val playlist = detail.optJSONObject("playlist") ?: return emptyList()
+        val trackIds = playlist.optJSONArray("trackIds")
+        if (trackIds == null || trackIds.length() == 0) {
+            val songs = playlist.optJSONArray("tracks") ?: return emptyList()
+            return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSong() }
+        }
+        val ids =
+            buildList {
+                for (index in 0 until trackIds.length()) {
+                    val id = trackIds.optJSONObject(index)?.optLong("id", 0L) ?: 0L
+                    if (id > 0L) add(id)
+                }
+            }.take(PlaylistTrackLimit)
+        return fetchSongDetails(ids)
+    }
+
+    private suspend fun fetchSongDetails(ids: List<Long>): List<NetEaseSong> {
+        if (ids.isEmpty()) {
+            return emptyList()
+        }
+        val result = LinkedHashMap<Long, NetEaseSong>()
+        ids.chunked(SongDetailBatchSize).forEach { batch ->
+            val condition = batch.joinToString(",", "[", "]") { "{\"id\":$it}" }
+            val json =
+                runCatching {
+                    NetEaseHttp.post("v3/song/detail", mapOf("c" to condition))
+                }.getOrNull() ?: return@forEach
+            val songs = json.optJSONArray("songs") ?: return@forEach
+            for (index in 0 until songs.length()) {
+                val song = songs.optJSONObject(index)?.toSong() ?: continue
+                result[song.id] = song
+            }
+        }
+        // 保持服务端给出的顺序
+        return ids.mapNotNull { result[it] }
     }
 
     suspend fun dailySongs(): List<NetEaseSong> {
-        val json = NetEaseHttp.get("recommend/songs")
+        val json = NetEaseHttp.post("v3/discovery/recommend/songs")
         val array = json.optJSONObject("data")?.optJSONArray("dailySongs") ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             array.optJSONObject(index)?.toSong()
@@ -131,9 +210,9 @@ internal object NetEaseApi {
             return emptyList()
         }
         val json =
-            NetEaseHttp.get(
-                "search",
-                mapOf("keywords" to keyword.trim(), "limit" to "40", "type" to "1"),
+            NetEaseHttp.post(
+                "search/get",
+                mapOf("s" to keyword.trim(), "type" to "1", "limit" to "40", "offset" to "0"),
             )
         val array = json.optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
@@ -142,7 +221,11 @@ internal object NetEaseApi {
     }
 
     suspend fun likedIds(): Set<Long> {
-        val json = NetEaseHttp.get("likelist", mapOf("uid" to NetEaseSession.userId.toString()))
+        val json =
+            NetEaseHttp.post(
+                "song/like/get",
+                mapOf("uid" to NetEaseSession.userId.toString()),
+            )
         val array = json.optJSONArray("ids") ?: return emptySet()
         return buildSet {
             for (index in 0 until array.length()) {
@@ -157,26 +240,22 @@ internal object NetEaseApi {
             return false
         }
         val json =
-            NetEaseHttp.get(
-                "like",
-                mapOf("id" to songId.toString(), "like" to liked.toString()),
+            NetEaseHttp.post(
+                "radio/like",
+                mapOf(
+                    "alg" to "itembased",
+                    "trackId" to songId.toString(),
+                    "like" to liked,
+                    "time" to "3",
+                ),
             )
-        if (json.optInt("code", 0) == 200) {
-            return true
-        }
-        // 部分版本已把接口迁到 /song/like，参数名改为 trackId。
-        val fallback =
-            runCatching {
-                NetEaseHttp.get(
-                    "song/like",
-                    mapOf("trackId" to songId.toString(), "like" to liked.toString()),
-                )
-            }.getOrNull()
-        return fallback?.optInt("code", 0) == 200
+        return json.optInt("code", 0) == 200
     }
 
     /**
      * 批量取可播放地址；返回的 map 只包含真正拿到 url 的歌曲。
+     *
+     * 地址带签名且有时效，调用方每次播放前都应重新解析，不能长期缓存。
      */
     suspend fun songUrls(songIds: List<Long>): Map<Long, String> {
         if (songIds.isEmpty()) {
@@ -186,27 +265,20 @@ internal object NetEaseApi {
         songIds.distinct().chunked(UrlBatchSize).forEach { batch ->
             val json =
                 runCatching {
-                    NetEaseHttp.get(
-                        "song/url/v1",
-                        mapOf("id" to batch.joinToString(","), "level" to DefaultQualityLevel),
+                    NetEaseHttp.post(
+                        "song/enhance/player/url/v1",
+                        mapOf(
+                            "ids" to batch.joinToString(",", "[", "]"),
+                            "level" to DefaultQualityLevel,
+                            "encodeType" to "flac",
+                        ),
                     )
                 }.getOrNull() ?: return@forEach
-            val array = json.optJSONArray("data")
-            if (array != null) {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val id = item.optLong("id", 0L)
-                    val url = item.optString("url")
-                    if (id > 0L && url.startsWith("http")) {
-                        result[id] = url
-                    }
-                }
-            }
-            // 单曲形式返回（部分版本 data 是对象）
-            val single = json.optJSONObject("data")
-            if (array == null && single != null) {
-                val id = single.optLong("id", 0L)
-                val url = single.optString("url")
+            val array = json.optJSONArray("data") ?: return@forEach
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val id = item.optLong("id", 0L)
+                val url = item.optString("url")
                 if (id > 0L && url.startsWith("http")) {
                     result[id] = url
                 }
