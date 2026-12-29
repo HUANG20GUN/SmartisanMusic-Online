@@ -8,6 +8,30 @@ import com.smartisan.music.isExternalAudioLaunchItem
 import com.smartisan.music.online.isNetEasePlaybackItem
 import kotlin.random.Random
 
+
+/**
+ * 单次队列命令最多携带的曲目数。
+ *
+ * 队列是通过 binder 把每个 MediaItem 序列化成 Bundle 一次性发出去的；列表上千首时
+ * 序列化体积会到几十 MB，直接卡死界面甚至抛 TransactionTooLargeException。
+ * 这里按播放起点截一个窗口，既保留连续播放，也把命令体积压到安全范围。
+ */
+private const val MaxQueueItemsPerCommand = 500
+
+private fun windowQueueForCommand(
+    mediaItems: List<MediaItem>,
+    startIndex: Int,
+): Pair<List<MediaItem>, Int> {
+    if (mediaItems.size <= MaxQueueItemsPerCommand) {
+        return mediaItems to startIndex
+    }
+    val half = MaxQueueItemsPerCommand / 2
+    val maxFrom = (mediaItems.size - MaxQueueItemsPerCommand).coerceAtLeast(0)
+    val from = (startIndex - half).coerceAtMost(maxFrom).coerceAtLeast(0)
+    val to = (from + MaxQueueItemsPerCommand).coerceAtMost(mediaItems.size)
+    return mediaItems.subList(from, to).toList() to (startIndex - from).coerceAtLeast(0)
+}
+
 internal fun Player?.replaceQueueAndPlay(
     mediaItems: List<MediaItem>,
     startIndex: Int = 0,
@@ -19,9 +43,10 @@ internal fun Player?.replaceQueueAndPlay(
         startIndex = startIndex,
     ) ?: return
     if (player is MediaController) {
+        val (windowedItems, windowedStart) = windowQueueForCommand(mediaItems, safeStartIndex)
         player.sendReplaceQueueAndPlayCommand(
-            mediaItems = mediaItems,
-            startIndex = safeStartIndex,
+            mediaItems = windowedItems,
+            startIndex = windowedStart,
             shuffleModeEnabled = shuffleModeEnabled,
         )
         return

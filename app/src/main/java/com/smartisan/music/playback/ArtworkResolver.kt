@@ -6,8 +6,12 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
+import android.util.LruCache
 import android.util.Size
 import androidx.media3.common.MediaItem
+import java.io.File
+import java.security.MessageDigest
 import com.smartisan.music.online.NetEaseHttp
 import com.smartisan.music.platform.media.audioMediaItemUri
 import com.smartisan.music.platform.media.loadMediaThumbnailCompat
@@ -70,6 +74,28 @@ internal fun loadArtworkBitmapSync(
         ?: loadEmbeddedArtworkBitmap(context, mediaItem.localConfiguration?.uri, size)
 }
 
+// 在线封面走内存 + 磁盘两级缓存：列表滚动时不能每次都真的去下载一张图
+private const val OnlineArtworkMemoryEntries = 64
+private val onlineArtworkMemory = LruCache<String, Bitmap>(OnlineArtworkMemoryEntries)
+private const val OnlineArtworkTimeoutMillis = 4_000
+
+private fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+private fun onlineArtworkCacheFile(
+    context: Context,
+    url: String,
+): File {
+    val directory = File(context.cacheDir, "online-artwork")
+    if (!directory.exists()) {
+        directory.mkdirs()
+    }
+    val digest =
+        MessageDigest.getInstance("MD5")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+    return File(directory, digest)
+}
+
 internal fun loadArtworkUriBitmap(
     context: Context,
     uri: Uri?,
@@ -77,9 +103,24 @@ internal fun loadArtworkUriBitmap(
 ): Bitmap? {
     uri ?: return null
     if (uri.scheme == "http" || uri.scheme == "https") {
-        // 在线歌曲的封面是网络地址，只有在需要时下载一次；解码前先按目标尺寸做采样。
-        val bytes = NetEaseHttp.downloadBytes(uri.toString()) ?: return null
-        return decodeByteArraySampled(bytes, size)?.scaledToFit(size)
+        val url = uri.toString()
+        onlineArtworkMemory.get(url)?.let { return it }
+        // 主线程一律不发起网络请求：宁可这一帧空着，也不能把界面卡死
+        if (isMainThread()) {
+            return null
+        }
+        val cacheFile = onlineArtworkCacheFile(context, url)
+        val bytes =
+            if (cacheFile.exists() && cacheFile.length() > 0L) {
+                runCatching { cacheFile.readBytes() }.getOrNull()
+            } else {
+                NetEaseHttp.downloadBytes(url, OnlineArtworkTimeoutMillis)?.also { data ->
+                    runCatching { cacheFile.writeBytes(data) }
+                }
+            } ?: return null
+        val bitmap = decodeByteArraySampled(bytes, size)?.scaledToFit(size) ?: return null
+        onlineArtworkMemory.put(url, bitmap)
+        return bitmap
     }
     return context.contentResolver.loadMediaThumbnailCompat(uri, size)?.scaledToFit(size)
         ?: runCatching {

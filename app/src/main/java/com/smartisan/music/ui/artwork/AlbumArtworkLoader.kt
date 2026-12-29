@@ -91,23 +91,34 @@ internal class AlbumArtworkLoader(context: Context) {
 
     private fun loadBitmap(request: AlbumArtworkRequest): Bitmap? {
         val size = Size(request.sizePx, request.sizePx)
+        // 在线曲目的 uri 是 netease:// 内部标记，交给 MediaStore 或 MediaMetadataRetriever
+        // 去读会长时间阻塞，这里只认 artworkUri（网络封面），其余分支直接跳过。
+        val isOnline = request.mediaUri?.scheme == "netease"
         return request.artworkData?.let { artworkData ->
-            runCatching {
-                decodeByteArraySampled(artworkData, size)
+            if (isOnline) {
+                null
+            } else {
+                runCatching {
+                    decodeByteArraySampled(artworkData, size)
+                }
+                    .getOrNull()
             }
-                .getOrNull()
         }
             ?: request.artworkUri?.let { artworkUri ->
                 loadBitmapFromUri(artworkUri, size)
             }
-            ?: request.trackArtworkUri?.let { trackArtworkUri ->
-                loadBitmapFromUri(trackArtworkUri, size)
+            ?: if (isOnline) {
+                null
+            } else {
+                request.trackArtworkUri?.let { trackArtworkUri ->
+                    loadBitmapFromUri(trackArtworkUri, size)
+                }
+                    ?: request.mediaUri?.let { mediaUri ->
+                        loadBitmapFromUri(mediaUri, size)
+                    }
+                    ?: loadEmbeddedPicture(request.mediaItem, size)
+                    ?: loadResolvedMediaItemBitmap(request, size)
             }
-            ?: request.mediaUri?.let { mediaUri ->
-                loadBitmapFromUri(mediaUri, size)
-            }
-            ?: loadEmbeddedPicture(request.mediaItem, size)
-            ?: loadResolvedMediaItemBitmap(request, size)
     }
 
     private fun loadBitmapFromUri(uri: Uri, size: Size): Bitmap? {

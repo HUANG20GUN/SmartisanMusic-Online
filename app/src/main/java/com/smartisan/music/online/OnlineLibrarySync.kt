@@ -31,7 +31,7 @@ internal object OnlineLibrarySync {
     const val CloudPlaylistId = "netease-cloud"
     private const val UserPlaylistPrefix = "netease-playlist-"
 
-    private const val TrackSoftLimit = 4000
+    private const val TrackSoftLimit = 1500
 
     @Volatile private var syncing = false
 
