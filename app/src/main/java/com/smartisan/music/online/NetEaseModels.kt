@@ -60,6 +60,7 @@ internal fun NetEaseSong.toMediaItem(): MediaItem {
         .setTitle(name)
         .setArtist(artist)
         .setAlbumTitle(album)
+        .setAlbumArtist(artist)
         .setDurationMs(durationMs)
         .setIsBrowsable(false)
         .setIsPlayable(true)

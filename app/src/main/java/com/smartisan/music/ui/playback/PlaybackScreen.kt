@@ -3,6 +3,7 @@ package com.smartisan.music.ui.playback
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -61,6 +62,8 @@ import com.smartisan.music.playback.cancelSleepTimer
 import com.smartisan.music.playback.extractEmbeddedLyrics
 import com.smartisan.music.playback.invalidateLibrary
 import com.smartisan.music.playback.removeMediaItemsByMediaIds
+import com.smartisan.music.online.NetEaseStreamResolver
+import com.smartisan.music.online.NetEaseStreamScheme
 import com.smartisan.music.playback.setScratchSeekModeEnabled
 import com.smartisan.music.playback.startSleepTimer
 import com.smartisan.music.ui.components.MediaStoreDeleteItem
@@ -71,10 +74,12 @@ import com.smartisan.music.ui.components.rememberMediaStoreDeleteCoordinator
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class PlaybackCoverPageState(
     val dragMode: CoverDragMode = CoverDragMode.None,
@@ -459,7 +464,23 @@ fun PlaybackScreen(
     }
 
     val mediaMetadata = state.mediaItem?.mediaMetadata
-    val scratchSourceUri = state.mediaItem?.localConfiguration?.uri
+    // 搓碟需要一个可直接读取的音源。本地歌曲用原本的 content:// 地址，
+    // 在线歌曲的 netease://track/<id> 得先解析成带签名的音频地址，否则搓碟音效拿不到源。
+    val rawScratchUri = state.mediaItem?.localConfiguration?.uri
+    val scratchSourceUri by
+        produceState<Uri?>(
+            initialValue = rawScratchUri?.takeIf { it.scheme != NetEaseStreamScheme },
+            rawScratchUri,
+        ) {
+            value =
+                if (rawScratchUri?.scheme == NetEaseStreamScheme) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { NetEaseStreamResolver.resolve(rawScratchUri) }.getOrNull()
+                    }
+                } else {
+                    rawScratchUri
+                }
+        }
     val title =
         mediaMetadata?.displayTitle?.toString()
             ?: mediaMetadata?.title?.toString()

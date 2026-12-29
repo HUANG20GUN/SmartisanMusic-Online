@@ -39,6 +39,10 @@ import androidx.media3.session.SessionResult
 import com.smartisan.music.ExternalAudioLaunchRequest
 import com.smartisan.music.R
 import com.smartisan.music.data.favorite.FavoriteSongsRepository
+import com.smartisan.music.data.playlist.PlaylistDatabase
+import com.smartisan.music.online.NetEaseSession
+import com.smartisan.music.online.OnlineLibrarySync
+import com.smartisan.music.online.toMediaItem
 import com.smartisan.music.online.NetEaseApi
 import com.smartisan.music.online.isNetEasePlaybackItem
 import com.smartisan.music.online.netEaseSongId
@@ -266,10 +270,24 @@ private fun MusicAppShellContent(
             mutableStateOf(snapshot)
         }
     val library = rememberLibraryMediaState(libraryRefreshVersion = libraryRefreshVersion)
+    // 在线曲目与本地歌曲合并成同一份歌曲库，原生页面（歌曲/专辑/艺术家/播放列表/我喜欢）直接复用
+    val onlineTracks by
+        remember(context.applicationContext) {
+            PlaylistDatabase.getInstance(context.applicationContext)
+                .onlineTrackDao()
+                .observeAll()
+        }.collectAsState(initial = emptyList())
     val libraryItems =
-        remember(library.items, ratingOverrides) {
-            library.items.withRatingOverrides(ratingOverrides)
+        remember(library.items, ratingOverrides, onlineTracks) {
+            (library.items + onlineTracks.map { it.toMediaItem() })
+                .withRatingOverrides(ratingOverrides)
         }
+    // 冷启动若已登录，后台把在线歌单与曲目刷新到本地，其他页面立刻能看到
+    LaunchedEffect(Unit) {
+        if (NetEaseSession.isLoggedIn) {
+            runCatching { OnlineLibrarySync.sync(context.applicationContext) }
+        }
+    }
     val currentOnStartupReady by rememberUpdatedState(onStartupReady)
     LaunchedEffect(navigationStateRestored, library.loaded, controller) {
         if (!navigationStateRestored || !library.loaded || controller == null) {

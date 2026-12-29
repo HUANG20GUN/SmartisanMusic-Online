@@ -287,6 +287,40 @@ internal object NetEaseApi {
         return result
     }
 
+    /**
+     * 云盘（"我的音乐云盘"）里的歌曲。
+     *
+     * 云盘返回的是 `simpleSong` 包装，字段与普通歌曲一致；分页拉取直到取空或达到上限。
+     */
+    suspend fun cloudSongs(): List<NetEaseSong> {
+        val result = LinkedHashMap<Long, NetEaseSong>()
+        var offset = 0
+        val limit = 200
+        while (offset < 2000) {
+            val json =
+                runCatching {
+                    NetEaseHttp.post(
+                        "v1/cloud/get",
+                        mapOf("limit" to limit.toString(), "offset" to offset.toString()),
+                    )
+                }.getOrNull() ?: break
+            val array = json.optJSONArray("data") ?: break
+            if (array.length() == 0) break
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val song =
+                    item.optJSONObject("simpleSong")
+                        ?: item.optJSONObject("song")
+                        ?: item
+                val parsed = song.toSong() ?: continue
+                result[parsed.id] = parsed
+            }
+            if (array.length() < limit) break
+            offset += limit
+        }
+        return result.values.toList()
+    }
+
     private fun JSONObject.toSong(): NetEaseSong? {
         val id = optLong("id", 0L)
         if (id <= 0L) {
