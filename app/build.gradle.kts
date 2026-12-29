@@ -12,10 +12,21 @@ android {
         applicationId = "app.smartisanmusic.revived"
         minSdk = 27
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.3.0"
+        versionCode = 7
+        versionName = "0.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        // 固定一个随仓库提交的 debug keystore，保证每次 CI 构建签名一致，
+        // 可以直接覆盖安装新包而不用先卸载（卸载会丢登录态）。
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
