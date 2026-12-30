@@ -8,6 +8,11 @@ on:
       - ".github/workflows/ios.yml"
   workflow_dispatch:
 
+# 同一分支只保留最新一次构建，新推送直接取消排队中的旧 run，避免 macOS runner 队列堆积
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15
@@ -47,32 +52,46 @@ jobs:
         run: |
           set -e
           APP="build/Build/Products/Release-iphoneos/SmartisanMusic.app"
-          ls -la "$APP"
           rm -rf pkg-standard && mkdir -p pkg-standard/Payload
           cp -R "$APP" pkg-standard/Payload/
-          # 普通版不带 CarPlay 场景声明：去掉 CarPlay scene 配置，其余保持一致
+          # 普通版不带 CarPlay：去掉 CarPlay scene 配置，也不嵌任何 entitlement
           /usr/libexec/PlistBuddy -c "Delete :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication" \
             "pkg-standard/Payload/SmartisanMusic.app/Info.plist" || true
           rm -f pkg-standard/Payload/SmartisanMusic.app/SmartisanMusic.entitlements
+          codesign --remove-signature pkg-standard/Payload/SmartisanMusic.app 2>/dev/null || true
+          if codesign -d --entitlements - pkg-standard/Payload/SmartisanMusic.app 2>&1 | grep -q "carplay"; then
+            echo "standard package unexpectedly carries carplay entitlement" >&2
+            exit 1
+          fi
           cd pkg-standard && zip -qry ../SmartisanMusic-iOS-unsigned.ipa Payload
 
-      - name: Package unsigned IPA (CarPlay)
+      - name: Package ad-hoc signed IPA (CarPlay)
         working-directory: ios
         run: |
           set -e
           APP="build/Build/Products/Release-iphoneos/SmartisanMusic.app"
           rm -rf pkg-carplay && mkdir -p pkg-carplay/Payload
           cp -R "$APP" pkg-carplay/Payload/
-          # 保留 CarPlay scene 配置，并把 entitlement 文件放进包内，方便安稳签时选用
-          cp SmartisanMusic/SmartisanMusic.entitlements pkg-carplay/Payload/SmartisanMusic.app/SmartisanMusic.entitlements
+          # 保留 CarPlay scene 配置，并在打包前做 ad-hoc 签名把 entitlement 真正嵌进可执行文件
+          codesign --force --deep --sign - \
+            --entitlements SmartisanMusic/SmartisanMusic.entitlements \
+            pkg-carplay/Payload/SmartisanMusic.app
+          echo "--- embedded entitlements ---"
+          codesign -d --entitlements - pkg-carplay/Payload/SmartisanMusic.app
+          codesign --verify --deep --strict --verbose=2 pkg-carplay/Payload/SmartisanMusic.app || true
           cd pkg-carplay && zip -qry ../SmartisanMusic-iOS-CarPlay-unsigned.ipa Payload
 
       - name: Verify packages
         working-directory: ios
         run: |
+          set -e
           ls -lh *.ipa
-          unzip -l SmartisanMusic-iOS-unsigned.ipa | head -20
-          unzip -l SmartisanMusic-iOS-CarPlay-unsigned.ipa | head -20
+          echo "--- standard entitlements (expect none) ---"
+          codesign -d --entitlements - pkg-standard/Payload/SmartisanMusic.app 2>&1 || true
+          echo "--- carplay entitlements (expect carplay-audio) ---"
+          codesign -d --entitlements - pkg-carplay/Payload/SmartisanMusic.app 2>&1
+          unzip -l SmartisanMusic-iOS-unsigned.ipa | tail -6
+          unzip -l SmartisanMusic-iOS-CarPlay-unsigned.ipa | tail -6
 
       - name: Upload IPAs
         uses: actions/upload-artifact@v4
@@ -83,8 +102,8 @@ jobs:
             ios/SmartisanMusic-iOS-CarPlay-unsigned.ipa
           if-no-files-found: error
 
-      - name: Upload build log on failure
-        if: failure()
+      - name: Upload build log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-build-log
