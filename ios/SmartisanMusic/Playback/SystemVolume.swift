@@ -41,6 +41,8 @@ final class SystemVolume: NSObject, ObservableObject {
         view.showsVolumeSlider = true
         view.showsRouteButton = false
         window.addSubview(view)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
         volumeView = view
         slider = Self.findSlider(in: view)
     }
@@ -50,6 +52,11 @@ final class SystemVolume: NSObject, ObservableObject {
         let clamped = min(max(newValue, 0), 1)
         value = clamped
         attachIfNeeded()
+        if slider == nil, let view = volumeView {
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            slider = Self.findSlider(in: view)
+        }
         guard let slider else { return }
         slider.value = clamped
         // 内部滑块的 target 在 valueChanged / touchUpInside 上，两个都发一次确保真的落到系统音量

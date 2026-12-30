@@ -533,11 +533,15 @@ final class PlayerEngine: ObservableObject {
             MPMediaItemPropertyPlaybackDuration: Double(max(durationMs, Int(song.durationMs))) / 1000,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
         if let artwork = currentArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // 同步播放状态，让系统「正在播放」卡片（含灵动岛）拿到明确状态
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
     }
 
     /// 锁屏封面优先级：歌曲封面 → fallbackCover（歌单封面）→ 默认黑胶图，保证不空白。
