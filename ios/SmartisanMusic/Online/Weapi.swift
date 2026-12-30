@@ -20,10 +20,10 @@ enum Weapi {
     static func encrypt(_ json: String) -> (params: String, encSecKey: String) {
         let secretKey = randomSecretKey()
         let first = aesCBC(text: json, key: presetKey)
-        let params = aesCBC(data: first, key: secretKey)
-        let reversed = String(secretKey.reversed())
-        let encSecKey = rsaNoPadding(reversed)
-        return (params, encSecKey)
+        let paramsData = aesCBC(data: first, key: secretKey)
+        let params = String(data: paramsData, encoding: .utf8) ?? ""
+        let encSecKey = rsaNoPadding(String(secretKey.reversed()))
+        return (params: params, encSecKey: encSecKey)
     }
 
     static func randomSecretKey() -> String {

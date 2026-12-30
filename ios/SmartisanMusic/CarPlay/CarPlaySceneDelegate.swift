@@ -47,7 +47,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     private func makeListTemplate(key: String, title: String, songs: [NetEaseSong]) -> CPListTemplate {
-        let section = CPListSection(items: makeItems(songs: songs), header: nil, headerSubheader: nil, indexTitle: nil)
+        let section = CPListSection(items: makeItems(songs: songs))
         let template = CPListTemplate(title: title, sections: [section])
         template.tabImage = tabIcon(for: key)
         return template
@@ -66,13 +66,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                     image: placeholderArtwork()
                 )
                 item.handler = { [weak self] _, completion in
-                    self?.pushSongs(title: playlist.name, songs: OnlineStore.shared.songs(in: playlist))
-                    completion()
+                    Task { @MainActor in
+                        self?.pushSongs(title: playlist.name, songs: OnlineStore.shared.songs(in: playlist))
+                        completion()
+                    }
                 }
                 items.append(item)
             }
         }
-        let section = CPListSection(items: items, header: nil, headerSubheader: nil, indexTitle: nil)
+        let section = CPListSection(items: items)
         let template = CPListTemplate(title: "我的歌单", sections: [section])
         template.tabImage = tabIcon(for: "playlist")
         lists["playlist"] = template
@@ -86,25 +88,25 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let player = PlayerEngine.shared
         return songs.enumerated().map { index, song in
             let isPlaying = player.currentSong?.id == song.id
+            let cached = song.coverURL.isEmpty ? nil : ArtworkCache.shared.cachedImage(for: song.coverURL)
             let item = CPListItem(
                 text: song.name,
                 detailText: isPlaying ? "正在播放 · " + song.artist : song.artist,
-                image: placeholderArtwork()
+                image: cached ?? placeholderArtwork()
             )
-            if !song.coverURL.isEmpty, let cached = ArtworkCache.shared.cachedImage(for: song.coverURL) {
-                item.setImage(cached, for: .normal)
-            }
-            item.handler = { _, completion in
-                PlayerEngine.shared.play(songs: songs, startIndex: index)
-                self.pushNowPlaying()
-                completion()
+            item.handler = { [weak self] _, completion in
+                Task { @MainActor in
+                    PlayerEngine.shared.play(songs: songs, startIndex: index)
+                    self?.pushNowPlaying()
+                    completion()
+                }
             }
             return item
         }
     }
 
     private func pushSongs(title: String, songs: [NetEaseSong]) {
-        let section = CPListSection(items: makeItems(songs: songs), header: nil, headerSubheader: nil, indexTitle: nil)
+        let section = CPListSection(items: makeItems(songs: songs))
         let template = CPListTemplate(title: title, sections: [section])
         interfaceController?.pushTemplate(template, animated: true, completion: nil)
     }
@@ -126,16 +128,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             ?? Smartisan.image("playing_btn_favorite_add")
             ?? UIImage(systemName: "heart.fill")
         let likeButton = CPNowPlayingImageButton(image: likeImage ?? UIImage()) { [weak self] _ in
-            if let song = PlayerEngine.shared.currentSong {
-                OnlineStore.shared.toggleFavorite(songId: song.id)
+            Task { @MainActor in
+                if let song = PlayerEngine.shared.currentSong {
+                    OnlineStore.shared.toggleFavorite(songId: song.id)
+                }
+                CPNowPlayingTemplate.shared.updateNowPlayingButtons(self?.nowPlayingButtons() ?? [])
             }
-            CPNowPlayingTemplate.shared.updateNowPlayingButtons(self?.nowPlayingButtons() ?? [])
         }
         buttons.append(likeButton)
 
         let shuffle = CPNowPlayingShuffleButton { _ in
-            PlayerEngine.shared.repeatMode = PlayerEngine.shared.repeatMode == .shuffle ? .sequential : .shuffle
-            CPNowPlayingTemplate.shared.updateNowPlayingButtons(self.nowPlayingButtons())
+            Task { @MainActor in
+                PlayerEngine.shared.repeatMode = PlayerEngine.shared.repeatMode == .shuffle ? .sequential : .shuffle
+                CPNowPlayingTemplate.shared.updateNowPlayingButtons(self.nowPlayingButtons())
+            }
         }
         shuffle.isSelected = player.repeatMode == .shuffle
         buttons.append(shuffle)
@@ -143,12 +149,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let repeatButton = CPNowPlayingImageButton(
             image: UIImage(systemName: player.repeatMode == .single ? "repeat.1" : "repeat") ?? UIImage()
         ) { [weak self] _ in
-            if PlayerEngine.shared.repeatMode == .single {
-                PlayerEngine.shared.repeatMode = .sequential
-            } else {
-                PlayerEngine.shared.repeatMode = .single
+            Task { @MainActor in
+                if PlayerEngine.shared.repeatMode == .single {
+                    PlayerEngine.shared.repeatMode = .sequential
+                } else {
+                    PlayerEngine.shared.repeatMode = .single
+                }
+                CPNowPlayingTemplate.shared.updateNowPlayingButtons(self?.nowPlayingButtons() ?? [])
             }
-            CPNowPlayingTemplate.shared.updateNowPlayingButtons(self?.nowPlayingButtons() ?? [])
         }
         repeatButton.isSelected = player.repeatMode == .single
         buttons.append(repeatButton)
@@ -178,16 +186,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                     image: placeholderArtwork()
                 )
                 item.handler = { [weak self] _, completion in
-                    self?.pushSongs(title: playlist.name, songs: OnlineStore.shared.songs(in: playlist))
-                    completion()
+                    Task { @MainActor in
+                        self?.pushSongs(title: playlist.name, songs: OnlineStore.shared.songs(in: playlist))
+                        completion()
+                    }
                 }
                 return item
             }
             let section = CPListSection(
                 items: items.isEmpty
                     ? [CPListItem(text: "还没有同步到自建歌单", detailText: "请先在手机上登录网易云", image: placeholderArtwork())]
-                    : items,
-                header: nil, headerSubheader: nil, indexTitle: nil
+                    : items
             )
             playlistTemplate.updateSections([section])
         }
@@ -196,7 +205,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func update(listKey: String, songs: [NetEaseSong], title: String) {
         guard let template = lists[listKey] else { return }
-        let section = CPListSection(items: makeItems(songs: songs), header: nil, headerSubheader: nil, indexTitle: nil)
+        let section = CPListSection(items: makeItems(songs: songs))
         template.updateSections([section])
     }
 

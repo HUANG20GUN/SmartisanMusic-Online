@@ -187,7 +187,8 @@ final class PlayerEngine: ObservableObject {
             let nextId = queue[currentIndex + 1].id
             if urlCache[nextId] == nil {
                 Task {
-                    if let nextMap = await NetEaseAPI.songURLs([nextId]), let nextURL = nextMap[nextId] {
+                    let nextMap = await NetEaseAPI.songURLs([nextId])
+                    if let nextURL = nextMap[nextId] {
                         urlCache[nextId] = (nextURL, Date().addingTimeInterval(8 * 60))
                     }
                 }
