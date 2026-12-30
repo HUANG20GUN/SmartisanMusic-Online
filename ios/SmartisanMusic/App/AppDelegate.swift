@@ -83,6 +83,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
+                PaperBackground()
                 switch selection {
                 case 0: OnlineMusicView()
                 case 1: SongsView()
@@ -95,7 +96,7 @@ struct RootView: View {
             MiniPlayerBar(onOpen: { showPlayer = true })
             SmartisanTabBar(selection: $selection)
         }
-        .background(Color.white)
+        .background(Color.clear)
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView()
         }
@@ -141,7 +142,7 @@ struct SmartisanTabBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .background(Color.white)
+        .background(Color.clear)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color(uiColor: Smartisan.divider))

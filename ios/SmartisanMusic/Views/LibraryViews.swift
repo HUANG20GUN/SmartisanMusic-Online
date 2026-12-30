@@ -43,7 +43,7 @@ struct SongsView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(Color(white: 0.96))
+            .background(Color(red: 0.949, green: 0.941, blue: 0.918))
 
             if !store.loggedIn {
                 emptyHint("先在「在线音乐」里登录网易云", systemImage: "person.crop.circle.badge.exclamationmark")
@@ -57,12 +57,14 @@ struct SongsView: View {
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
-        .background(Color.white)
+        .background(Color.clear)
         .onAppear {
             if store.loggedIn && store.snapshot.updatedAt == .distantPast {
                 store.syncAll()
@@ -148,12 +150,14 @@ struct PlaylistsView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
-        .background(Color.white)
+        .background(Color.clear)
     }
 
     private var entries: [Entry] {
@@ -191,9 +195,11 @@ struct PlaylistsView: View {
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
     }

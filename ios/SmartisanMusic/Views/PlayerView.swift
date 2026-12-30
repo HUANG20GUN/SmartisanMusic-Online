@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 播放页：纸纹底、黑胶盘 + 金属唱针、搓碟手势、锤子红细线进度、原版拟物按键、歌词页。
+/// 版式照安卓播放页：顶部歌名/歌手 + 时间进度条，中部大黑胶，底部控制排 + 音量条。
 struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = PlayerEngine.shared
@@ -11,8 +12,11 @@ struct PlayerView: View {
     @State private var showLyrics = false
     @State private var showQueue = false
 
-    // 盘面
-    @State private var autoRotation: Double = 0
+    // 盘面旋转：按时间戳连续计算，由 TimelineView(.animation) 逐帧驱动
+    @State private var rotationBase: Double = 0
+    @State private var rotationAnchor: Date = Date()
+    @State private var rotationRunning = false
+
     @State private var manualOffset: Double = 0
     @State private var dragAnchorAngle: Double?
     @State private var dragStartPosition: Int = 0
@@ -24,11 +28,14 @@ struct PlayerView: View {
     @State private var flingTask: Task<Void, Never>?
     @State private var wasPlayingBeforeScratch = false
 
+    // 轻点 / 拖动 分流
+    @State private var pressStartPoint: CGPoint?
+    @State private var pressStartAt: Date?
+    @State private var scratchActive = false
+
     // 进度拖动
     @State private var progressDragging = false
     @State private var progressDragValue: Double = 0
-
-    private let ticker = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
 
     /// 照安卓：1° = 5ms（ScratchCycleDurationMs 1800 / DiscRotationDegrees 360）
     private let msPerDegree: Double = 1800.0 / 360.0
@@ -39,23 +46,45 @@ struct PlayerView: View {
     private let maxVelocity: Double = 1000
     private let flingMinVelocity: Double = 160
     private let flingFrameDivisor: Double = 1700
+    /// 轻点判据：位移 ≤ 8pt 且按住 < 0.35s 视为「点」（切歌词），否则算搓碟
+    private let tapMaxDistance: CGFloat = 8
+    private let tapMaxDuration: TimeInterval = 0.35
 
     var body: some View {
         ZStack {
             PaperBackground()
             VStack(spacing: 0) {
                 header
+                progressRow
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 8)
+                Hairline()
                 if showLyrics {
                     lyricsArea
                 } else {
-                    coverArea
+                    turntableArea
                 }
+                controls
+                    .padding(.bottom, 4)
+                volumeBar
+                    .padding(.horizontal, 26)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
             }
         }
-        .onReceive(ticker) { _ in
-            guard player.isPlaying, !showLyrics else { return }
-            // 15.5 秒一圈，照安卓 PlaybackDiscCycleDurationMs
-            autoRotation = (autoRotation + 360.0 * 0.05 / 15.5).truncatingRemainder(dividingBy: 360)
+        .onAppear {
+            rotationAnchor = Date()
+            rotationRunning = player.isPlaying
+        }
+        .onChange(of: player.isPlaying) { playing in
+            let now = Date()
+            if playing {
+                rotationAnchor = now
+                rotationRunning = true
+            } else {
+                rotationBase = discAngle(at: now)
+                rotationRunning = false
+            }
         }
         .onDisappear {
             flingTask?.cancel()
@@ -64,71 +93,132 @@ struct PlayerView: View {
         .sheet(isPresented: $showQueue) { queueSheet }
     }
 
-    // MARK: - 顶栏
+    // MARK: - 顶栏（歌名/歌手居中，照安卓）
 
     private var header: some View {
         HStack(spacing: 0) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(Color(uiColor: Smartisan.primaryText))
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Spacer()
-            Text(showLyrics ? "歌词" : "正在播放")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(Color(uiColor: Smartisan.primaryText))
-            Spacer()
-            Button { withAnimation(.easeInOut(duration: 0.2)) { showLyrics.toggle() } } label: {
-                Text(showLyrics ? "封面" : "歌词")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color(uiColor: Smartisan.accent))
-                    .frame(width: 44, height: 44)
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 3) {
+                Text(player.currentSong?.name ?? "未在播放")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(player.currentSong?.artist ?? "")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: 200)
+
+            Spacer(minLength: 0)
+
+            if let song = player.currentSong {
+                let liked = store.isFavorite(song.id)
+                SkeuomorphicPressButton(
+                    normalName: liked ? "playing_btn_favorite_cancel" : "playing_btn_favorite_add",
+                    downName: liked ? "playing_btn_favorite_cancel_down" : "playing_btn_favorite_add_down",
+                    fallbackSymbol: liked ? "heart.fill" : "heart",
+                    size: 26
+                ) {
+                    store.toggleFavorite(songId: song.id)
+                }
+                .frame(width: 36, height: 44)
+                .fixedSize()
+            }
+
             Button { showQueue = true } label: {
                 Image(systemName: "list.bullet")
-                    .font(.system(size: 16))
+                    .font(.system(size: 17))
                     .foregroundColor(Color(uiColor: Smartisan.primaryText))
-                    .frame(width: 38, height: 44)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 2)
+        .padding(.horizontal, 2)
+        .frame(height: 54)
     }
 
-    // MARK: - 盘面
+    // MARK: - 时间 + 进度（顶部，照安卓）
 
-    private var coverArea: some View {
+    private var displayPositionMs: Int {
+        if progressDragging { return Int(progressDragValue) }
+        if let previewMs { return previewMs }
+        return player.positionMs
+    }
+
+    private var currentProgress: Double {
+        let duration = Double(max(player.durationMs, 1))
+        return min(max(Double(displayPositionMs) / duration, 0), 1)
+    }
+
+    private var progressRow: some View {
+        HStack(spacing: 8) {
+            Text(timeText(displayPositionMs))
+                .font(.system(size: 11))
+                .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                .frame(width: 40, alignment: .leading)
+            SmartisanProgressBar(
+                progress: currentProgress,
+                onEditingChanged: { editing in
+                    if editing {
+                        progressDragging = true
+                        progressDragValue = Double(displayPositionMs)
+                    } else {
+                        progressDragging = false
+                        player.seek(to: Int(progressDragValue))
+                    }
+                },
+                onChanged: { value in
+                    progressDragValue = value * Double(max(player.durationMs, 1))
+                }
+            )
+            .frame(height: 24)
+            Text(timeText(player.durationMs))
+                .font(.system(size: 11))
+                .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
+
+    // MARK: - 盘面区
+
+    private var turntableArea: some View {
         GeometryReader { proxy in
-            let diameter = min(proxy.size.width - 80, proxy.size.height * 0.64)
+            let diameter = min(proxy.size.width - 56, proxy.size.height * 0.74)
             VStack(spacing: 0) {
-                Spacer(minLength: 4)
-                turntable(diameter: diameter)
-                    .frame(width: diameter, height: diameter)
-
-                songTitle
-                    .padding(.top, 24)
-                    .padding(.horizontal, 26)
-
-                progressSection
-                    .padding(.top, 16)
-                    .padding(.horizontal, 22)
-
-                controls
-                    .padding(.top, 14)
-
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
+                ZStack(alignment: .topTrailing) {
+                    turntable(diameter: diameter)
+                    needle(diameter: diameter)
+                }
+                .frame(width: diameter, height: diameter)
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
+    private func discAngle(at date: Date) -> Double {
+        guard rotationRunning else { return rotationBase }
+        let dt = date.timeIntervalSince(rotationAnchor)
+        return (rotationBase + dt * playbackVelocity).truncatingRemainder(dividingBy: 360)
+    }
+
     private func turntable(diameter: CGFloat) -> some View {
-        ZStack(alignment: .topTrailing) {
-            ZStack {
+        ZStack {
+            Group {
                 if let base = Smartisan.image("playing_lp") {
                     Image(uiImage: base)
                         .resizable()
@@ -136,18 +226,20 @@ struct PlayerView: View {
                 } else {
                     Circle().fill(Color(white: 0.12))
                 }
+            }
+            .frame(width: diameter, height: diameter)
+
+            TimelineView(.animation) { context in
                 CircularCover(url: coverURL, size: diameter * 0.56)
-                    .rotationEffect(.degrees(autoRotation + manualOffset))
+                    .rotationEffect(.degrees(discAngle(at: context.date) + manualOffset))
                     .clipShape(Circle())
                     .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
             }
-            .frame(width: diameter, height: diameter)
-            .contentShape(Circle())
-            .gesture(scratchGesture(diameter: diameter))
-
-            needle(diameter: diameter)
+            .frame(width: diameter * 0.56, height: diameter * 0.56)
         }
         .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
+        .gesture(scratchGesture(diameter: diameter))
     }
 
     private var needleAngle: Double {
@@ -187,15 +279,33 @@ struct PlayerView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - 搓碟手势
+    // MARK: - 搓碟 / 轻点手势
 
     private func scratchGesture(diameter: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in handleScratch(location: value.location, diameter: diameter) }
-            .onEnded { _ in endScratch() }
+            .onChanged { value in handleDrag(location: value.location, diameter: diameter) }
+            .onEnded { _ in endDrag() }
     }
 
-    private func handleScratch(location: CGPoint, diameter: CGFloat) {
+    private func handleDrag(location: CGPoint, diameter: CGFloat) {
+        let now = Date()
+        if pressStartPoint == nil {
+            pressStartPoint = location
+            pressStartAt = now
+        }
+        guard let start = pressStartPoint else { return }
+
+        if !scratchActive {
+            let moved = hypot(location.x - start.x, location.y - start.y)
+            guard moved > tapMaxDistance else { return }
+            scratchActive = true
+            beginScratch(location: location, diameter: diameter, now: now)
+            return
+        }
+        continueScratch(location: location, diameter: diameter, now: now)
+    }
+
+    private func beginScratch(location: CGPoint, diameter: CGFloat, now: Date) {
         guard let song = player.currentSong else { return }
         let center = diameter / 2
         let dx = location.x - center
@@ -203,33 +313,36 @@ struct PlayerView: View {
         let distance = (dx * dx + dy * dy).squareRoot()
         guard distance > diameter * 0.06 else { return }
 
-        let now = Date()
-        let angle = atan2(dy, dx) * 180 / .pi
+        dragAnchorAngle = atan2(dy, dx) * 180 / .pi
+        dragStartPosition = player.positionMs
+        lastSeekPosition = player.positionMs
+        lastSeekAt = now
+        lastMoveAt = now
+        velocity = 0
+        previewMs = player.positionMs
+        manualOffset = 0
+        wasPlayingBeforeScratch = player.isPlaying
+        guard settings.scratchEnabled else { return }
+        ScratchAudioEngine.shared.warm(
+            song: song,
+            positionMs: player.positionMs,
+            playURL: player.cachedAudioURL(for: song.id)
+        )
+        if wasPlayingBeforeScratch { player.pauseForScratch() }
+    }
 
-        guard let anchor = dragAnchorAngle else {
-            dragAnchorAngle = angle
-            dragStartPosition = player.positionMs
-            lastSeekPosition = player.positionMs
-            lastSeekAt = now
-            lastMoveAt = now
-            velocity = 0
-            previewMs = player.positionMs
-            manualOffset = 0
-            wasPlayingBeforeScratch = player.isPlaying
-            guard settings.scratchEnabled else { return }
-            ScratchAudioEngine.shared.warm(
-                song: song,
-                positionMs: player.positionMs,
-                playURL: player.cachedAudioURL(for: song.id)
-            )
-            if wasPlayingBeforeScratch { player.pauseForScratch() }
-            return
-        }
+    private func continueScratch(location: CGPoint, diameter: CGFloat, now: Date) {
+        guard player.currentSong != nil, let anchor = dragAnchorAngle else { return }
+        let center = diameter / 2
+        let angle = atan2(location.y - center, location.x - center) * 180 / .pi
 
         guard settings.scratchEnabled else {
             // 关掉搓碟：盘只转，不动进度、不出声
-            autoRotation = (autoRotation + 0.4).truncatingRemainder(dividingBy: 360)
+            var deltaOff = angle - anchor
+            if deltaOff > 180 { deltaOff -= 360 }
+            if deltaOff < -180 { deltaOff += 360 }
             dragAnchorAngle = angle
+            manualOffset += deltaOff
             return
         }
 
@@ -255,10 +368,25 @@ struct PlayerView: View {
             ScratchAudioEngine.shared.update(direction: direction, rate: rate)
             throttleSeek(target: target, now: now)
         } else {
-            // 引擎还在准备或已判定不可用：跳针式，小步长 seek + 保持播放出声
             if !player.isPlaying { player.resumeAfterScratch() }
             throttleSeek(target: target, now: now)
         }
+    }
+
+    private func endDrag() {
+        let duration = Date().timeIntervalSince(pressStartAt ?? Date())
+        let finishedTap = !scratchActive
+        pressStartPoint = nil
+        pressStartAt = nil
+
+        guard !finishedTap else {
+            if duration <= tapMaxDuration {
+                withAnimation(.easeInOut(duration: 0.22)) { showLyrics = true }
+            }
+            return
+        }
+        scratchActive = false
+        endScratch()
     }
 
     private func throttleSeek(target: Int, now: Date) {
@@ -331,85 +459,13 @@ struct PlayerView: View {
         let target = position.clamped(0, max(player.durationMs, 1))
         player.seek(to: target)
         previewMs = nil
+        // 把这次拖出来的角度并进基准角，避免落定时盘面回跳
+        rotationBase = (rotationBase + manualOffset).truncatingRemainder(dividingBy: 360)
+        if rotationBase < 0 { rotationBase += 360 }
+        rotationAnchor = Date()
         manualOffset = 0
         ScratchAudioEngine.shared.stop()
         if resume { player.resumeAfterScratch() }
-    }
-
-    // MARK: - 歌名 / 红心
-
-    private var songTitle: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(player.currentSong?.name ?? "未在播放")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(player.currentSong?.artist ?? "")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let song = player.currentSong {
-                let liked = store.isFavorite(song.id)
-                SkeuomorphicPressButton(
-                    normalName: liked ? "playing_btn_favorite_cancel" : "playing_btn_favorite_add",
-                    downName: liked ? "playing_btn_favorite_cancel_down" : "playing_btn_favorite_add_down",
-                    fallbackSymbol: liked ? "heart.fill" : "heart",
-                    size: 30
-                ) {
-                    store.toggleFavorite(songId: song.id)
-                }
-                .fixedSize()
-            }
-        }
-    }
-
-    // MARK: - 进度
-
-    private var displayPositionMs: Int {
-        if progressDragging { return Int(progressDragValue) }
-        if let previewMs { return previewMs }
-        return player.positionMs
-    }
-
-    private var currentProgress: Double {
-        let duration = Double(max(player.durationMs, 1))
-        return min(max(Double(displayPositionMs) / duration, 0), 1)
-    }
-
-    private var progressSection: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                Text(timeText(displayPositionMs))
-                    .font(.system(size: 10))
-                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                    .frame(width: 38, alignment: .leading)
-                SmartisanProgressBar(
-                    progress: currentProgress,
-                    onEditingChanged: { editing in
-                        if editing {
-                            progressDragging = true
-                            progressDragValue = Double(displayPositionMs)
-                        } else {
-                            progressDragging = false
-                            player.seek(to: Int(progressDragValue))
-                        }
-                    },
-                    onChanged: { value in
-                        progressDragValue = value * Double(max(player.durationMs, 1))
-                    }
-                )
-                .frame(height: 26)
-                Text(timeText(player.durationMs))
-                    .font(.system(size: 10))
-                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                    .frame(width: 38, alignment: .trailing)
-            }
-        }
     }
 
     // MARK: - 控制排
@@ -454,26 +510,14 @@ struct PlayerView: View {
             Spacer(minLength: 0)
 
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showLyrics.toggle() }
+                player.repeatMode = player.repeatMode == .shuffle ? .sequential : .shuffle
             } label: {
-                Group {
-                    if let lyric = Smartisan.image("more_icon_lyric") {
-                        Image(uiImage: lyric.withRenderingMode(.alwaysOriginal))
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                    } else {
-                        Image(systemName: "text.alignleft")
-                            .font(.system(size: 16))
-                            .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                    }
-                }
-                .frame(width: 24, height: 24)
-                .frame(width: 46, height: 46)
-                .opacity(showLyrics ? 1 : 0.7)
+                shuffleIcon.frame(width: 46, height: 46)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
+        .padding(.bottom, 4)
     }
 
     private var modeIcon: some View {
@@ -486,10 +530,10 @@ struct PlayerView: View {
                     Image(systemName: "repeat").foregroundColor(Color(uiColor: Smartisan.secondaryText))
                 }
             case .shuffle:
-                if let image = Smartisan.image("btn_shuffle_on") {
+                if let image = Smartisan.image("btn_cycle_off") {
                     Image(uiImage: image.withRenderingMode(.alwaysOriginal)).resizable().aspectRatio(contentMode: .fit)
                 } else {
-                    Image(systemName: "shuffle").foregroundColor(Color(uiColor: Smartisan.playbackRed))
+                    Image(systemName: "repeat").foregroundColor(Color(uiColor: Smartisan.secondaryText))
                 }
             case .single:
                 if let image = Smartisan.image("btn_repeat_on") {
@@ -502,22 +546,74 @@ struct PlayerView: View {
         .frame(width: 24, height: 24)
     }
 
-    // MARK: - 歌词
+    private var shuffleIcon: some View {
+        Group {
+            if let image = Smartisan.image(player.repeatMode == .shuffle ? "btn_shuffle_on" : "btn_shuffle_off") {
+                Image(uiImage: image.withRenderingMode(.alwaysOriginal)).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Image(systemName: "shuffle")
+                    .foregroundColor(Color(uiColor: player.repeatMode == .shuffle ? Smartisan.playbackRed : Smartisan.secondaryText))
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    // MARK: - 音量条（照安卓底部那条）
+
+    private var volumeBar: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let knobW: CGFloat = 13
+            let knobH: CGFloat = 24
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(uiColor: Smartisan.divider).opacity(0.55))
+                    .frame(height: 4)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(white: 0.45))
+                    .frame(width: max(0, (width - knobW) * CGFloat(player.volume)), height: 4)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color.white)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5)
+                    )
+                    .frame(width: knobW, height: knobH)
+                    .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                    .offset(x: max(0, min(width - knobW, (width - knobW) * CGFloat(player.volume) - knobW / 2 + knobW / 2)))
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let v = min(max((value.location.x - knobW / 2) / max(width - knobW, 1), 0), 1)
+                        player.volume = Float(v)
+                    }
+            )
+        }
+        .frame(height: 34)
+    }
+
+    // MARK: - 歌词区（点一下回盘面）
 
     private var lyricsArea: some View {
         VStack(spacing: 0) {
-            LyricsView(player: player, positionMs: player.positionMs)
+            LyricsView(player: player, positionMs: displayPositionMs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            controls.padding(.vertical, 14)
         }
         .background(alignment: .top) {
             if let mask = Smartisan.image("mask_playing_lyric") {
                 Image(uiImage: mask)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .opacity(0.45)
+                    .opacity(0.32)
                     .allowsHitTesting(false)
             }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.22)) { showLyrics = false }
         }
     }
 
@@ -538,9 +634,11 @@ struct PlayerView: View {
                             player.play(at: index)
                         }
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
     }
@@ -634,7 +732,7 @@ struct SmartisanProgressBar: View {
     }
 }
 
-// MARK: - 歌词
+// MARK: - 歌词（当前行垂直居中，上下渐隐）
 
 struct LyricsView: View {
     @ObservedObject var player: PlayerEngine
@@ -647,22 +745,40 @@ struct LyricsView: View {
             } else if player.lyrics.isEmpty {
                 placeholder("暂无歌词")
             } else {
-                let current = player.lyrics.currentIndex(at: positionMs)
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 16) {
-                            ForEach(player.lyrics.lines) { line in
-                                lineView(line, isCurrent: line.id == current)
-                                    .id(line.id)
+                GeometryReader { proxy in
+                    let current = player.lyrics.currentIndex(at: positionMs)
+                    ScrollViewReader { scroller in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 20) {
+                                Color.clear.frame(height: max(proxy.size.height * 0.5 - 34, 0))
+                                ForEach(player.lyrics.lines) { line in
+                                    lineView(line, isCurrent: line.id == current)
+                                        .id(line.id)
+                                }
+                                Color.clear.frame(height: max(proxy.size.height * 0.5 - 34, 0))
                             }
-                            Color.clear.frame(height: 40)
+                            .padding(.horizontal, 28)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.horizontal, 30)
-                        .padding(.top, 36)
-                    }
-                    .onChange(of: current) { value in
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(value, anchor: .center)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .black, location: 0.16),
+                                    .init(color: .black, location: 0.84),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .onAppear {
+                            scroller.scrollTo(current, anchor: .center)
+                        }
+                        .onChange(of: current) { value in
+                            withAnimation(.easeInOut(duration: 0.3)) {
+                                scroller.scrollTo(value, anchor: .center)
+                            }
                         }
                     }
                 }
@@ -686,10 +802,10 @@ struct LyricsView: View {
                     .foregroundColor(Color(uiColor: Smartisan.playbackRed))
                     + Text(String(line.text[splitIndex...]))
                     .foregroundColor(Color(uiColor: Smartisan.primaryText)))
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
             } else {
                 Text(line.text)
-                    .font(.system(size: isCurrent ? 16 : 15, weight: isCurrent ? .medium : .regular))
+                    .font(.system(size: isCurrent ? 17 : 15, weight: isCurrent ? .medium : .regular))
                     .foregroundColor(
                         isCurrent
                             ? Color(uiColor: Smartisan.primaryText)

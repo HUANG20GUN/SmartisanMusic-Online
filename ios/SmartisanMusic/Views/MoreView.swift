@@ -38,6 +38,7 @@ struct MoreView: View {
                     }
                     .frame(height: 64)
                 }
+                .listRowBackground(Color.white.opacity(0.6))
 
                 Section {
                     HStack {
@@ -56,6 +57,7 @@ struct MoreView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .listRowBackground(Color.white.opacity(0.6))
 
                 Section {
                     cell("导入本地音乐", detail: importedCount > 0 ? "已导入 \(importedCount) 首" : "从文件选择音频") {
@@ -64,6 +66,7 @@ struct MoreView: View {
                     cell("音质说明", detail: "固定 exhigh") {}
                     cell("清除封面缓存", detail: "释放磁盘占用") { clearCache() }
                 }
+                .listRowBackground(Color.white.opacity(0.6))
 
                 Section {
                     HStack {
@@ -86,6 +89,7 @@ struct MoreView: View {
                     }
                     .padding(.vertical, 6)
                 }
+                .listRowBackground(Color.white.opacity(0.6))
 
                 if let message {
                     Section { Text(message).font(.system(size: 12)).foregroundColor(Color(uiColor: Smartisan.secondaryText)) }
@@ -96,7 +100,7 @@ struct MoreView: View {
             }
             .listStyle(.insetGrouped)
         }
-        .background(Color.white)
+        .background(Color.clear)
         .onAppear { importedCount = LocalMusicStore.count() }
         .fileImporter(
             isPresented: $showImporter,

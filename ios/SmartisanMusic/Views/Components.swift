@@ -74,11 +74,11 @@ struct SongRow: View {
                 CoverView(url: song.coverURL, size: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(song.name)
-                        .font(.system(size: 16))
+                        .font(.system(size: SmartisanMetrics.titleSize))
                         .foregroundColor(isCurrent ? Color(uiColor: Smartisan.playbackRed) : Color(uiColor: Smartisan.primaryText))
                         .lineLimit(1)
                     Text(song.artist.isEmpty ? song.album : "\(song.artist) · \(song.album)")
-                        .font(.system(size: 12))
+                        .font(.system(size: SmartisanMetrics.subtitleSize))
                         .foregroundColor(Color(uiColor: Smartisan.secondaryText))
                         .lineLimit(1)
                 }
@@ -89,7 +89,7 @@ struct SongRow: View {
                         .foregroundColor(Color(uiColor: Smartisan.playbackRed))
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, SmartisanMetrics.horizontalPadding)
             .frame(height: 60)
             .contentShape(Rectangle())
         }
@@ -155,6 +155,7 @@ struct SmartisanNavigationBar: View {
                             .font(.system(size: 17, weight: .medium))
                             .foregroundColor(Color(uiColor: Smartisan.primaryText))
                             .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -164,8 +165,8 @@ struct SmartisanNavigationBar: View {
                 }
             }
         }
-        .frame(height: 44)
-        .background(Color.white)
+        .frame(height: SmartisanMetrics.navBarHeight)
+        .background(Color.clear)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color(uiColor: Smartisan.divider))
@@ -215,8 +216,8 @@ struct MiniPlayerBar: View {
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
-            .frame(height: 58)
-            .background(Color.white)
+            .frame(height: 56)
+            .background(Color.clear)
             .overlay(alignment: .top) {
                 Rectangle().fill(Color(uiColor: Smartisan.divider)).frame(height: 0.5)
             }
@@ -224,20 +225,34 @@ struct MiniPlayerBar: View {
     }
 }
 
-/// 纸纹底：平铺安卓原版 ablum_crosstexture_bg。
+/// 纸纹底：暖白底 + 安卓原版纹理（对比度已调到肉眼可见），全 App 统一。
 struct PaperBackground: View {
     var body: some View {
-        GeometryReader { proxy in
-            if let tile = Smartisan.image("ablum_crosstexture_bg") {
-                Image(uiImage: tile)
-                    .resizable(resizingMode: .tile)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-            } else {
-                Color(red: 0.925, green: 0.929, blue: 0.937)
+        ZStack {
+            Color(red: 0.968, green: 0.961, blue: 0.937)
+            GeometryReader { proxy in
+                if let tile = Smartisan.image("ablum_crosstexture_bg") {
+                    Image(uiImage: tile)
+                        .resizable(resizingMode: .tile)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                }
             }
         }
         .ignoresSafeArea()
     }
+}
+
+/// 全页统一的排版规格，避免每页各写一套。
+enum SmartisanMetrics {
+    static let navBarHeight: CGFloat = 44
+    static let rowHeight: CGFloat = 56
+    static let coverSize: CGFloat = 44
+    static let coverRadius: CGFloat = 3
+    static let horizontalPadding: CGFloat = 16
+    static let titleSize: CGFloat = 16
+    static let subtitleSize: CGFloat = 11
+    static let sectionTitleSize: CGFloat = 11
+    static let tabBarHeight: CGFloat = 50
 }
 
 /// 拟物按键：normal / down 两张原版图，按下有缩放与投影变化。

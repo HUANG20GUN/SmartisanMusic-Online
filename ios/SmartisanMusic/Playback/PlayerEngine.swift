@@ -17,6 +17,11 @@ final class PlayerEngine: ObservableObject {
     @Published var repeatMode: RepeatMode = .sequential
     @Published var statusText: String?
     @Published private(set) var isLoading = false
+    /// 播放器音量（底部音量条用）
+    @Published var volume: Float = 1.0 {
+        didSet { player.volume = min(max(volume, 0), 1) }
+    }
+
     /// 歌曲没有专辑封面时用它兜底（点歌单播放时是歌单封面）
     @Published private(set) var fallbackCover: String = ""
 

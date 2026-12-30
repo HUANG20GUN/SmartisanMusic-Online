@@ -43,7 +43,7 @@ struct OnlineMusicView: View {
                 onlineRoot
             }
         }
-        .background(Color.white)
+        .background(Color.clear)
         .sheet(isPresented: $showSearch) {
             OnlineSearchView()
         }
@@ -145,7 +145,7 @@ struct OnlineMusicView: View {
                 Color.clear.frame(height: 12)
             }
         }
-        .background(Color.white)
+        .background(Color.clear)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -157,7 +157,7 @@ struct OnlineMusicView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 30)
-        .background(Color(white: 0.975))
+        .background(Color(red: 0.949, green: 0.941, blue: 0.918).opacity(0.8))
     }
 
     private func row(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -219,9 +219,11 @@ struct OnlinePlaylistDetailView: View {
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .onAppear {
@@ -305,7 +307,7 @@ struct NetEaseLoginPanel: View {
                     .resizable()
                     .frame(width: 200, height: 200)
                     .padding(12)
-                    .background(Color.white)
+                    .background(Color.clear)
                     .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
             } else {
                 ProgressView().frame(width: 200, height: 200)
@@ -325,7 +327,7 @@ struct NetEaseLoginPanel: View {
                 .keyboardType(.numberPad)
                 .textFieldStyle(.plain)
                 .padding(12)
-                .background(Color(white: 0.97))
+                .background(Color(red: 0.949, green: 0.941, blue: 0.918))
                 .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
                 .padding(.horizontal, 24)
             HStack(spacing: 8) {
@@ -333,7 +335,7 @@ struct NetEaseLoginPanel: View {
                     .keyboardType(.numberPad)
                     .textFieldStyle(.plain)
                     .padding(12)
-                    .background(Color(white: 0.97))
+                    .background(Color(red: 0.949, green: 0.941, blue: 0.918))
                     .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
                 Button(cooldown > 0 ? "\(cooldown)s" : (sending ? "发送中…" : "获取验证码")) {
                     sendCaptcha()
@@ -484,7 +486,7 @@ struct OnlineSearchView: View {
                 TextField("搜索歌曲", text: $keyword)
                     .textFieldStyle(.plain)
                     .padding(10)
-                    .background(Color(white: 0.96))
+                    .background(Color(red: 0.949, green: 0.941, blue: 0.918))
                     .onSubmit { search() }
                 Button("搜索") { search() }
                     .font(.system(size: 14))
@@ -511,9 +513,11 @@ struct OnlineSearchView: View {
                             dismiss()
                         }
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
     }
