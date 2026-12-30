@@ -145,6 +145,8 @@ struct SmartisanNavigationBar: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundColor(Color(uiColor: Smartisan.primaryText))
                 .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, 56)
             HStack {
                 if showsBack {
@@ -182,29 +184,33 @@ struct MiniPlayerBar: View {
 
     var body: some View {
         if let song = player.currentSong {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button(action: onOpen) {
-                    HStack(spacing: 10) {
-                        CoverView(url: song.coverURL, size: 40)
+                    HStack(spacing: 12) {
+                        CoverView(url: song.coverURL.isEmpty ? player.fallbackCover : song.coverURL, size: SmartisanMetrics.miniCover)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.name)
-                                .font(.system(size: 14))
+                                .font(.system(size: 16))
                                 .foregroundColor(Color(uiColor: Smartisan.primaryText))
                                 .lineLimit(1)
                             Text(song.artist)
-                                .font(.system(size: 11))
+                                .font(.system(size: 13))
                                 .foregroundColor(Color(uiColor: Smartisan.secondaryText))
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.leading, 0)
                 Button { player.togglePlayPause() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 19))
                         .foregroundColor(Color(uiColor: Smartisan.primaryText))
                         .frame(width: 42, height: 42)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button { player.next() } label: {
@@ -212,11 +218,21 @@ struct MiniPlayerBar: View {
                         .font(.system(size: 17))
                         .foregroundColor(Color(uiColor: Smartisan.primaryText))
                         .frame(width: 42, height: 42)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 25)
+                    .onEnded { value in
+                        guard abs(value.translation.width) > 60,
+                              abs(value.translation.width) > abs(value.translation.height) * 1.6 else { return }
+                        if value.translation.width < 0 { player.next() } else { player.previous() }
+                    }
+            )
             .padding(.horizontal, 12)
-            .frame(height: 56)
+            .frame(height: SmartisanMetrics.miniBarHeight)
             .background(Color.clear)
             .overlay(alignment: .top) {
                 Rectangle().fill(Color(uiColor: Smartisan.divider)).frame(height: 0.5)
@@ -229,12 +245,13 @@ struct MiniPlayerBar: View {
 struct PaperBackground: View {
     var body: some View {
         ZStack {
-            Color(red: 0.968, green: 0.961, blue: 0.937)
+            Color(red: 0.973, green: 0.969, blue: 0.957)
             GeometryReader { proxy in
                 if let tile = Smartisan.image("ablum_crosstexture_bg") {
                     Image(uiImage: tile)
                         .resizable(resizingMode: .tile)
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                        .opacity(0.45)
                 }
             }
         }
@@ -244,15 +261,17 @@ struct PaperBackground: View {
 
 /// 全页统一的排版规格，避免每页各写一套。
 enum SmartisanMetrics {
-    static let navBarHeight: CGFloat = 44
+    static let navBarHeight: CGFloat = 50      // 安卓 title_bar_height 50dp
     static let rowHeight: CGFloat = 56
     static let coverSize: CGFloat = 44
     static let coverRadius: CGFloat = 3
     static let horizontalPadding: CGFloat = 16
     static let titleSize: CGFloat = 16
-    static let subtitleSize: CGFloat = 11
-    static let sectionTitleSize: CGFloat = 11
-    static let tabBarHeight: CGFloat = 50
+    static let subtitleSize: CGFloat = 12      // 安卓 text_size 12sp
+    static let sectionTitleSize: CGFloat = 13  // 安卓 OnlineSectionHeader 13sp
+    static let tabBarHeight: CGFloat = 54      // 安卓 smartisan_bottom_bar_height 54dp
+    static let miniBarHeight: CGFloat = 67     // 安卓 playbackBarHeight 67dp（内容 61dp）
+    static let miniCover: CGFloat = 50         // 安卓 daily_recommend_cover_width 50dp
 }
 
 /// 拟物按键：normal / down 两张原版图，按下有缩放与投影变化。

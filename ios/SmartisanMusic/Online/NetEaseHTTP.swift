@@ -55,7 +55,15 @@ final class NetEaseHTTP {
         let body = "params=\(percentEncode(encrypted.params))&encSecKey=\(percentEncode(encrypted.encSecKey))"
         request.httpBody = Data(body.utf8)
 
-        let (data, response) = try await session.data(for: request)
+        NetEaseAPI.lastRequestFailed = false
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            NetEaseAPI.lastRequestFailed = true
+            throw error
+        }
         if let http = response as? HTTPURLResponse {
             mergeCookies(http)
             guard (200 ... 299).contains(http.statusCode) else {

@@ -3,24 +3,59 @@ import Combine
 import MediaPlayer
 import UIKit
 
+/// 音质档位：默认极高；无损解析不到自动降极高。
+enum AudioQuality: String, CaseIterable, Codable {
+    case standard
+    case exhigh
+    case lossless
+
+    var level: String {
+        switch self {
+        case .standard: return "standard"
+        case .exhigh: return "exhigh"
+        case .lossless: return "lossless"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .standard: return "标准"
+        case .exhigh: return "极高"
+        case .lossless: return "无损"
+        }
+    }
+}
+
 /// 播放引擎：自己维护队列，只有真要播的那首才解析播放地址（地址约 20 分钟失效）。
 @MainActor
 final class PlayerEngine: ObservableObject {
     static let shared = PlayerEngine()
 
     @Published private(set) var queue: [NetEaseSong] = []
+    /// 队列来源名（歌单名 / 每日推荐 / 搜索结果 …），播放列表页顶部显示
+    @Published private(set) var queueTitle: String = ""
     @Published private(set) var currentIndex: Int = -1
     @Published private(set) var isPlaying = false
     @Published private(set) var positionMs: Int = 0
     @Published private(set) var durationMs: Int = 0
     @Published private(set) var lyrics: ParsedLyrics = .empty
     @Published var repeatMode: RepeatMode = .sequential
-    @Published var statusText: String?
+    @Published private(set) var statusText: String?
     @Published private(set) var isLoading = false
     /// 播放器音量（底部音量条用）
     @Published var volume: Float = 1.0 {
         didSet { player.volume = min(max(volume, 0), 1) }
     }
+    /// 音质，切换后下一首生效
+    @Published var quality: AudioQuality = .exhigh {
+        didSet {
+            UserDefaults.standard.set(quality.rawValue, forKey: "playback.quality")
+            // 换档后已缓存的地址要重解析
+            urlCache.removeAll()
+        }
+    }
+    /// 定时关闭状态文案（nil 表示没开）
+    @Published private(set) var sleepTimerText: String?
 
     /// 歌曲没有专辑封面时用它兜底（点歌单播放时是歌单封面）
     @Published private(set) var fallbackCover: String = ""
@@ -30,8 +65,16 @@ final class PlayerEngine: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var failedObserver: NSObjectProtocol?
     private var urlCache: [Int64: (url: String, expires: Date)] = [:]
+    private var prefetching = Set<Int64>()
     private var lyricsCache: [Int64: ParsedLyrics] = [:]
     private var artworkTask: Task<Void, Never>?
+    /// 当前曲目的锁屏封面常驻（每次 updateNowPlaying 都带上，切歌才换）
+    private var currentArtwork: UIImage?
+    private var pendingResumeMs: Int = 0
+    private var restoredSongId: Int64 = 0
+    private var stopAfterCurrent = false
+    private var sleepTask: Task<Void, Never>?
+
     private var restoreURL: URL {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return documents.appendingPathComponent("playback-state.json")
@@ -42,11 +85,16 @@ final class PlayerEngine: ObservableObject {
         var index: Int
         var positionMs: Int
         var repeatMode: RepeatMode
+        var queueTitle: String?
     }
 
     private init() {
         configureAudioSession()
         addObservers()
+        if let raw = UserDefaults.standard.string(forKey: "playback.quality"),
+           let stored = AudioQuality(rawValue: raw) {
+            quality = stored
+        }
         restoreState()
     }
 
@@ -63,13 +111,16 @@ final class PlayerEngine: ObservableObject {
         songs: [NetEaseSong],
         startIndex: Int = 0,
         autoPlay: Bool = true,
-        fallbackCoverURL: String = ""
+        fallbackCoverURL: String = "",
+        title: String = ""
     ) {
         guard !songs.isEmpty else { return }
         fallbackCover = fallbackCoverURL
         queue = songs
+        queueTitle = title
         currentIndex = min(max(startIndex, 0), songs.count - 1)
         positionMs = 0
+        pendingResumeMs = 0
         loadCurrent(autoPlay: autoPlay)
         persistState()
     }
@@ -93,6 +144,7 @@ final class PlayerEngine: ObservableObject {
 
     func next(userInitiated: Bool = true) {
         guard !queue.isEmpty else { return }
+        stopAfterCurrent = false
         if repeatMode == .shuffle, queue.count > 1 {
             var index = currentIndex
             while index == currentIndex { index = Int.random(in: 0 ..< queue.count) }
@@ -131,6 +183,10 @@ final class PlayerEngine: ObservableObject {
         persistState()
     }
 
+    func clearStatus() {
+        statusText = nil
+    }
+
     // MARK: - 加载
 
     private func loadCurrent(autoPlay: Bool) {
@@ -145,7 +201,13 @@ final class PlayerEngine: ObservableObject {
             guard currentIndex == index else { return }
             guard let url, let playURL = URL(string: url) else {
                 isLoading = false
-                statusText = "《\(song.name)》无法播放（版权或会员限制），已跳过"
+                if !NetEaseSession.shared.isLoggedIn {
+                    statusText = "登录已过期，请到「在线音乐」重新登录后重试"
+                } else if NetEaseAPI.lastRequestFailed {
+                    statusText = "网络请求失败，正在跳下一首（可稍后重试）"
+                } else {
+                    statusText = "《\(song.name)》没有可播地址（版权或会员限制），已跳过"
+                }
                 skipToNextAfterFailure()
                 return
             }
@@ -155,6 +217,13 @@ final class PlayerEngine: ObservableObject {
             positionMs = 0
             observeFailure(for: item)
             isLoading = false
+            // 冷启动恢复：回到上次听的位置（暂停状态）
+            if pendingResumeMs > 0, songId == restoredSongId {
+                let resume = pendingResumeMs
+                pendingResumeMs = 0
+                player.seek(to: CMTime(value: CMTimeValue(resume), timescale: 1000))
+                positionMs = resume
+            }
             if autoPlay {
                 player.play()
                 isPlaying = true
@@ -178,7 +247,6 @@ final class PlayerEngine: ObservableObject {
         }
         if queue.count == 1 {
             isPlaying = false
-            statusText = "整列歌曲都无法播放，可能是版权或会员限制"
             return
         }
         currentIndex = next
@@ -219,22 +287,36 @@ final class PlayerEngine: ObservableObject {
         if let cached = urlCache[songId], cached.expires > Date() {
             return cached.url
         }
-        // 先解析当前这首，再顺手预热下一首
-        let map = await NetEaseAPI.songURLs([songId])
-        guard let url = map[songId] else { return nil }
-        urlCache[songId] = (url, Date().addingTimeInterval(8 * 60))
-        if queue.indices.contains(currentIndex + 1) {
-            let nextId = queue[currentIndex + 1].id
-            if urlCache[nextId] == nil {
-                Task {
-                    let nextMap = await NetEaseAPI.songURLs([nextId])
-                    if let nextURL = nextMap[nextId] {
-                        urlCache[nextId] = (nextURL, Date().addingTimeInterval(8 * 60))
-                    }
-                }
-            }
+        var map = await NetEaseAPI.songURLs([songId], level: quality.level)
+        var url = map[songId]
+        if url == nil, quality == .lossless {
+            // 无损解析不到（没买/没版权）自动降极高，不然会无声
+            map = await NetEaseAPI.songURLs([songId], level: AudioQuality.exhigh.level)
+            url = map[songId]
+            if url != nil { statusText = "无损不可用，已自动降为极高音质" }
         }
+        guard let url else { return nil }
+        urlCache[songId] = (url, Date().addingTimeInterval(8 * 60))
         return url
+    }
+
+    /// 过半就提前解析下一首，切歌/自动下一首不等网络（地址约 20 分钟过期，不提早太多）
+    private func prefetchNextIfNeeded() {
+        guard isPlaying, repeatMode != .single, queue.count > 1 else { return }
+        guard durationMs > 20_000, positionMs * 100 / max(durationMs, 1) >= 55 else { return }
+        let nextIndex = (currentIndex + 1) % queue.count
+        let next = queue[nextIndex]
+        if let path = next.localFilePath, !path.isEmpty { return }
+        if let cached = urlCache[next.id], cached.expires > Date() { return }
+        guard !prefetching.contains(next.id) else { return }
+        prefetching.insert(next.id)
+        Task {
+            let map = await NetEaseAPI.songURLs([next.id], level: quality.level)
+            if let url = map[next.id] {
+                urlCache[next.id] = (url, Date().addingTimeInterval(8 * 60))
+            }
+            prefetching.remove(next.id)
+        }
     }
 
     private func observeFailure(for item: AVPlayerItem) {
@@ -249,8 +331,8 @@ final class PlayerEngine: ObservableObject {
                 // 重新解析一次地址重试，还失败就跳下一首
                 if let song = self.currentSong {
                     self.urlCache[song.id] = nil
-                    self.statusText = "播放中断，正在重试"
-                    self.loadCurrent(autoPlay: true)
+                    self.statusText = "播放中断，正在重试下一首"
+                    self.next()
                 }
             }
         }
@@ -272,6 +354,7 @@ final class PlayerEngine: ObservableObject {
                     self.durationMs = Int(CMTimeGetSeconds(itemDuration) * 1000)
                 }
                 self.updateNowPlaying()
+                self.prefetchNextIfNeeded()
             }
         }
         endObserver = NotificationCenter.default.addObserver(
@@ -281,9 +364,18 @@ final class PlayerEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                if self.stopAfterCurrent {
+                    self.stopAfterCurrent = false
+                    self.player.pause()
+                    self.isPlaying = false
+                    self.sleepTimerText = nil
+                    self.updateNowPlaying()
+                    return
+                }
                 if self.repeatMode == .single {
                     self.seek(to: 0)
                     self.player.play()
+                    self.isPlaying = true
                 } else {
                     self.next()
                 }
@@ -330,6 +422,45 @@ final class PlayerEngine: ObservableObject {
                 self.updateNowPlaying()
             }
         }
+    }
+
+    // MARK: - 定时关闭
+
+    /// minutes < 0 表示「播完当前歌曲」
+    func scheduleSleep(minutes: Int) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        stopAfterCurrent = false
+        if minutes == 0 {
+            sleepTimerText = nil
+            return
+        }
+        if minutes < 0 {
+            stopAfterCurrent = true
+            sleepTimerText = "播完当前歌曲后暂停"
+            return
+        }
+        sleepTimerText = "\(minutes) 分钟后暂停"
+        sleepTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.fadeOutAndPause()
+        }
+    }
+
+    /// 到点淡出：音量 12 步降到 0，再暂停并把音量还回去（安卓没有这个逻辑，属于本轮新增）
+    private func fadeOutAndPause() async {
+        let original = player.volume
+        for step in stride(from: 1.0, through: 0.0, by: -1.0 / 12.0) {
+            player.volume = Float(max(original * Float(step), 0))
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        }
+        player.pause()
+        player.volume = original
+        isPlaying = false
+        sleepTimerText = nil
+        sleepTask = nil
+        updateNowPlaying()
     }
 
     // MARK: - 锁屏 / 控制中心
@@ -386,21 +517,33 @@ final class PlayerEngine: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
-        if let artwork = ArtworkCache.shared.cachedImage(for: song.coverURL) {
+        if let artwork = currentArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// 锁屏封面优先级：歌曲封面 → fallbackCover（歌单封面）→ 默认黑胶图，保证不空白。
     private func loadArtwork(for song: NetEaseSong) {
         artworkTask?.cancel()
-        guard !song.coverURL.isEmpty else { return }
+        let primary = song.coverURL.isEmpty ? fallbackCover : song.coverURL
+        if let cached = ArtworkCache.shared.cachedImage(for: primary), !cached.size.equalTo(.zero) {
+            currentArtwork = cached
+            updateNowPlaying()
+            return
+        }
+        currentArtwork = UIImage(named: "playing_lp")
         artworkTask = Task {
-            guard let image = await ArtworkCache.shared.image(for: song.coverURL) else { return }
+            var image: UIImage?
+            if !primary.isEmpty {
+                image = await ArtworkCache.shared.image(for: primary)
+            }
+            if image == nil, !song.coverURL.isEmpty, song.coverURL != primary {
+                image = await ArtworkCache.shared.image(for: song.coverURL)
+            }
             guard currentSong?.id == song.id else { return }
-            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            currentArtwork = image ?? UIImage(named: "playing_lp")
+            updateNowPlaying()
         }
     }
 
@@ -444,13 +587,14 @@ final class PlayerEngine: ObservableObject {
             queue: Array(queue.prefix(200)),
             index: currentIndex,
             positionMs: positionMs,
-            repeatMode: repeatMode
+            repeatMode: repeatMode,
+            queueTitle: queueTitle
         )
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: restoreURL, options: .atomic)
     }
 
-    /// 冷启动恢复队列，但不要自动出声。
+    /// 冷启动恢复队列与进度，但不自动出声。
     private func restoreState() {
         setupRemoteCommands()
         guard let data = try? Data(contentsOf: restoreURL),
@@ -459,11 +603,15 @@ final class PlayerEngine: ObservableObject {
         queue = state.queue
         currentIndex = min(max(state.index, 0), state.queue.count - 1)
         repeatMode = state.repeatMode
+        queueTitle = state.queueTitle ?? "上次播放"
         positionMs = state.positionMs
-        durationMs = queue[currentIndex].durationMs > 0
-            ? Int(queue[currentIndex].durationMs) : 0
+        pendingResumeMs = state.positionMs > 3000 ? state.positionMs : 0
+        restoredSongId = state.queue[currentIndex].id
+        durationMs = state.queue[currentIndex].durationMs > 0
+            ? Int(state.queue[currentIndex].durationMs) : 0
+        loadArtwork(for: state.queue[currentIndex])
         updateNowPlaying()
-        loadLyrics(songId: queue[currentIndex].id)
+        loadLyrics(songId: state.queue[currentIndex].id)
     }
 }
 
@@ -477,6 +625,12 @@ final class ArtworkCache {
     private init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         directory = caches.appendingPathComponent("online-artwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    func removeAll() {
+        memory.removeAllObjects()
+        try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 

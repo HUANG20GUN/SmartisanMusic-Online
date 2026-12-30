@@ -7,6 +7,8 @@ enum NetEaseAPI {
     private static let songDetailBatchSize = 500
     private static let playlistTrackLimit = 1000
     private static let qualityLevel = "exhigh"
+    /// 最近一次请求是否网络层失败（用于把「网络失败」和「没版权」区分开）
+    static var lastRequestFailed = false
 
     // MARK: - 登录
 
@@ -197,6 +199,36 @@ enum NetEaseAPI {
         return code(json) == 200
     }
 
+    /// 收藏到歌单：weapi `playlist/manipulate/tracks`，op=add。
+    /// 网易云要求 trackIds 传 JSON 数组字符串，imme 立即生效。
+    static func addTrack(playlistId: Int64, songId: Int64) async -> (ok: Bool, alreadyThere: Bool, message: String) {
+        guard playlistId > 0, songId > 0 else { return (false, false, "歌单或歌曲无效") }
+        guard let json = try? await NetEaseHTTP.shared.post(
+            "playlist/manipulate/tracks",
+            params: [
+                "op": "add",
+                "pid": String(playlistId),
+                "trackIds": "[\(songId)]",
+                "imme": "true",
+            ]
+        ) else {
+            return (false, false, "网络请求失败，稍后重试")
+        }
+        if code(json) == needLoginCode {
+            return (false, false, "登录已过期，请重新登录")
+        }
+        if code(json) == 200 {
+            return (true, false, "")
+        }
+        let message = (json["message"] as? String) ?? ""
+        let bodyCode = (json["body"] as? [String: Any]).flatMap { ($0["code"] as? NSNumber)?.intValue }
+        if bodyCode == 200 { return (true, false, "") }
+        if bodyCode == 502 || bodyCode == 521 || message.contains("已") || message.contains("重复") {
+            return (false, true, "已在歌单中")
+        }
+        return (false, false, message.isEmpty ? "加入失败（code \(code(json))）" : message)
+    }
+
     static func cloudSongs() async -> [NetEaseSong] {
         var result: [Int64: NetEaseSong] = [:]
         var offset = 0
@@ -236,7 +268,7 @@ enum NetEaseAPI {
 
     // MARK: - 播放地址
 
-    static func songURLs(_ ids: [Int64]) async -> [Int64: String] {
+    static func songURLs(_ ids: [Int64], level: String = qualityLevel) async -> [Int64: String] {
         guard !ids.isEmpty else { return [:] }
         var result: [Int64: String] = [:]
         var unique: [Int64] = []
@@ -252,7 +284,7 @@ enum NetEaseAPI {
             let idsText = "[" + batch.map(String.init).joined(separator: ",") + "]"
             if let json = try? await NetEaseHTTP.shared.post(
                 "song/enhance/player/url/v1",
-                params: ["ids": idsText, "level": qualityLevel, "encodeType": "flac"]
+                params: ["ids": idsText, "level": level, "encodeType": "flac"]
             ), let array = json["data"] as? [[String: Any]] {
                 for item in array {
                     guard let id = int64(item["id"]), id > 0 else { continue }

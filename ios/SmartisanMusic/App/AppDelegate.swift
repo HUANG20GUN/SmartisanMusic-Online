@@ -79,6 +79,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 struct RootView: View {
     @State private var selection = 0
     @State private var showPlayer = false
+    @State private var banner: String?
+    @State private var bannerToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -96,13 +98,59 @@ struct RootView: View {
             MiniPlayerBar(onOpen: { showPlayer = true })
             SmartisanTabBar(selection: $selection)
         }
-        .background(Color.clear)
+        .background {
+            PaperBackground()
+        }
+        .overlay(alignment: .top) {
+            if let banner {
+                Text(banner)
+                    .font(.system(size: 13))
+                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(red: 0.976, green: 0.953, blue: 0.918))
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Color(uiColor: Smartisan.divider)).frame(height: 0.5)
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { withAnimation { hideBanner() } }
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: banner)
+        .onReceive(PlayerEngine.shared.$statusText.compactMap { $0 }) { text in
+            showBanner(text)
+        }
+        .onReceive(OnlineStore.shared.$statusText.compactMap { $0 }) { text in
+            showBanner(text)
+        }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openPlayerRequested)) { _ in
             showPlayer = true
         }
+    }
+}
+
+extension RootView {
+    private func showBanner(_ text: String) {
+        bannerToken += 1
+        let token = bannerToken
+        withAnimation { banner = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            await MainActor.run {
+                guard token == bannerToken else { return }
+                withAnimation { banner = nil }
+            }
+        }
+    }
+
+    private func hideBanner() {
+        bannerToken += 1
+        banner = nil
     }
 }
 
@@ -136,7 +184,7 @@ struct SmartisanTabBar: View {
                             )
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .frame(height: SmartisanMetrics.tabBarHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

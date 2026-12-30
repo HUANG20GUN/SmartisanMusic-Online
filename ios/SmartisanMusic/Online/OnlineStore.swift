@@ -139,6 +139,18 @@ final class OnlineStore: ObservableObject {
 
     // MARK: - 红心
 
+    /// 收藏到歌单成功后，本地把曲目与数量更新掉（不重新全量同步）
+    func noteSongAdded(playlistId: Int64, song: NetEaseSong) {
+        guard let index = snapshot.createdPlaylists.firstIndex(where: { $0.id == playlistId }) else { return }
+        snapshot.createdPlaylists[index].trackCount += 1
+        var songs = snapshot.playlistSongs[playlistId] ?? []
+        if !songs.contains(where: { $0.id == song.id }) {
+            songs.append(song)
+        }
+        snapshot.playlistSongs[playlistId] = songs
+        saveLocal()
+    }
+
     func isFavorite(_ songId: Int64) -> Bool { likedIds.contains(songId) }
 
     /// 先改 UI，接口失败回滚并提示。

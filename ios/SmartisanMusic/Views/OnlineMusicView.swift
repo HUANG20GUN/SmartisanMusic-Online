@@ -6,13 +6,14 @@ struct OnlineMusicView: View {
     @ObservedObject private var player = PlayerEngine.shared
     @State private var openedPlaylist: NetEasePlaylist?
     @State private var showSearch = false
+    @State private var cloudOpen = false
 
     var body: some View {
         VStack(spacing: 0) {
             SmartisanNavigationBar(
-                title: openedPlaylist?.name ?? "在线音乐",
-                showsBack: openedPlaylist != nil,
-                onBack: { openedPlaylist = nil },
+                title: openedPlaylist?.name ?? (cloudOpen ? "我的音乐云盘" : "在线音乐"),
+                showsBack: openedPlaylist != nil || cloudOpen,
+                onBack: { openedPlaylist = nil; cloudOpen = false },
                 trailing: AnyView(
                     HStack(spacing: 0) {
                         if store.loggedIn, openedPlaylist == nil {
@@ -39,6 +40,8 @@ struct OnlineMusicView: View {
                 NetEaseLoginPanel()
             } else if let playlist = openedPlaylist {
                 OnlinePlaylistDetailView(playlist: playlist)
+            } else if cloudOpen {
+                CloudSongsView()
             } else {
                 onlineRoot
             }
@@ -65,7 +68,7 @@ struct OnlineMusicView: View {
                     .frame(width: 42, height: 42)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(store.nickname.isEmpty ? "网易云账号" : store.nickname)
-                            .font(.system(size: 16))
+                            .font(.system(size: 17, weight: .medium))
                             .foregroundColor(Color(uiColor: Smartisan.primaryText))
                             .lineLimit(1)
                         Text(store.syncing ? "正在同步…" : (store.lastSyncedAt.map { "上次同步 " + Self.timeText($0) } ?? "还没同步"))
@@ -86,26 +89,26 @@ struct OnlineMusicView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 64)
-                Hairline(inset: 16)
+                .padding(.horizontal, 20)
+                .frame(height: 72)
+                Hairline(inset: 20)
 
                 sectionHeader("推荐")
-                row(title: "每日推荐", subtitle: "\(store.snapshot.daily.count) 首", icon: "calendar") {
-                    player.play(songs: store.snapshot.daily, startIndex: 0, fallbackCoverURL: "")
+                row(title: "每日推荐", subtitle: store.syncing ? "正在加载…" : "每天更新 · \(store.snapshot.daily.count) 首") {
+                    player.play(songs: store.snapshot.daily, startIndex: 0, fallbackCoverURL: "", title: "每日推荐")
                 }
-                Hairline(inset: 16)
-                row(title: "我喜欢的音乐", subtitle: "\(store.snapshot.liked.count) 首", icon: "heart.fill") {
-                    player.play(songs: store.snapshot.liked, startIndex: 0, fallbackCoverURL: "")
+                Hairline(inset: 20)
+                row(title: "我喜欢的音乐", subtitle: "共 \(store.snapshot.liked.count) 首") {
+                    player.play(songs: store.snapshot.liked, startIndex: 0, fallbackCoverURL: "", title: "我喜欢的音乐")
                 }
-                Hairline(inset: 16)
-                row(title: "我的音乐云盘", subtitle: "\(store.snapshot.cloud.count) 首", icon: "cloud.fill") {
-                    player.play(songs: store.snapshot.cloud, startIndex: 0, fallbackCoverURL: "")
+                Hairline(inset: 20)
+                row(title: "我的音乐云盘", subtitle: "共 \(store.snapshot.cloud.count) 首") {
+                    cloudOpen = true
                 }
-                Hairline(inset: 16)
+                Hairline(inset: 20)
 
                 if !store.snapshot.createdPlaylists.isEmpty {
-                    sectionHeader("我创建的歌单")
+                    sectionHeader("创建的歌单")
                     ForEach(store.snapshot.createdPlaylists) { playlist in
                         Button {
                             openedPlaylist = playlist
@@ -117,21 +120,21 @@ struct OnlineMusicView: View {
                                         .font(.system(size: 16))
                                         .foregroundColor(Color(uiColor: Smartisan.primaryText))
                                         .lineLimit(1)
-                                    Text("\(store.songs(in: playlist).count) 首")
-                                        .font(.system(size: 11))
+                                    Text("\(playlist.trackCount) 首")
+                                        .font(.system(size: 12))
                                         .foregroundColor(Color(uiColor: Smartisan.secondaryText))
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(uiColor: Smartisan.divider))
+                                Text("›")
+                                    .font(.system(size: 18))
+                                    .foregroundColor(Color(white: 0.75))
                             }
-                            .padding(.horizontal, 16)
-                            .frame(height: 60)
+                            .padding(.horizontal, 20)
+                            .frame(height: 64)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        Hairline(inset: 16)
+                        Hairline(inset: 20)
                     }
                 }
 
@@ -151,31 +154,38 @@ struct OnlineMusicView: View {
     private func sectionHeader(_ title: String) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 11))
+                .font(.system(size: 13))
                 .foregroundColor(Color(uiColor: Smartisan.secondaryText))
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .frame(height: 30)
-        .background(Color(red: 0.949, green: 0.941, blue: 0.918).opacity(0.8))
+        .padding(.leading, 20)
+        .padding(.trailing, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
     }
 
-    private func row(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func row(title: String, subtitle: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 17))
-                    .foregroundColor(Color(uiColor: Smartisan.accent))
-                    .frame(width: 32)
-                Text(title)
-                    .font(.system(size: 16))
-                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 16))
+                        .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                Text("›")
+                    .font(.system(size: 18))
+                    .foregroundColor(Color(white: 0.75))
             }
-            .frame(height: 52)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -193,6 +203,17 @@ struct OnlinePlaylistDetailView: View {
     @ObservedObject private var store = OnlineStore.shared
     @ObservedObject private var player = PlayerEngine.shared
     @State private var loading = false
+    @State private var keyword = ""
+
+    private var visibleSongs: [NetEaseSong] {
+        let all = store.songs(in: playlist)
+        let trimmed = keyword.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return all }
+        return all.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed)
+                || $0.artist.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
 
     var body: some View {
         Group {
@@ -212,18 +233,62 @@ struct OnlinePlaylistDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(Array(store.songs(in: playlist).enumerated()), id: \.element.id) { index, song in
-                        SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
-                            player.play(songs: store.songs(in: playlist), startIndex: index, fallbackCoverURL: playlist.coverURL)
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text("共 \(store.songs(in: playlist).count) 首")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                        Spacer(minLength: 0)
+                        Button("全部播放") {
+                            player.play(
+                                songs: store.songs(in: playlist),
+                                startIndex: 0,
+                                fallbackCoverURL: playlist.coverURL,
+                                title: playlist.name
+                            )
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
+                        .font(.system(size: 14))
+                        .foregroundColor(Color(uiColor: Smartisan.accent))
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14))
+                            .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                        TextField("在这个歌单里搜索", text: $keyword)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14))
+                        if !keyword.isEmpty {
+                            Button { keyword = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(Color(uiColor: Smartisan.divider))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(Color(red: 0.949, green: 0.941, blue: 0.918))
+
+                    List {
+                        ForEach(Array(visibleSongs.enumerated()), id: \.element.id) { _, song in
+                            SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
+                                let all = store.songs(in: playlist)
+                                let index = all.firstIndex(where: { $0.id == song.id }) ?? 0
+                                player.play(songs: all, startIndex: index, fallbackCoverURL: playlist.coverURL, title: playlist.name)
+                                NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
+                            }
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
         }
         .onAppear {
@@ -508,11 +573,16 @@ struct OnlineSearchView: View {
                 List {
                     ForEach(Array(results.enumerated()), id: \.element.id) { index, song in
                         SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
-                            player.play(songs: results, startIndex: index, fallbackCoverURL: "")
+                            player.play(
+                                songs: results,
+                                startIndex: index,
+                                fallbackCoverURL: "",
+                                title: keyword.isEmpty ? "搜索结果" : "搜索：\(keyword)"
+                            )
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                             dismiss()
                         }
-                        .listRowInsets(EdgeInsets())
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         .listRowBackground(Color.clear)
                     }
                 }
@@ -529,6 +599,77 @@ struct OnlineSearchView: View {
         Task {
             results = await NetEaseAPI.searchSongs(value)
             searching = false
+        }
+    }
+}
+
+/// 云盘二级页：1163 首翻找太费劲，顶部带搜索框，整行可点、左右 16。
+struct CloudSongsView: View {
+    @ObservedObject private var store = OnlineStore.shared
+    @ObservedObject private var player = PlayerEngine.shared
+    @State private var keyword = ""
+
+    private var visible: [NetEaseSong] {
+        let all = store.snapshot.cloud
+        let trimmed = keyword.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return all }
+        return all.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed)
+                || $0.artist.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("共 \(store.snapshot.cloud.count) 首")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                Spacer(minLength: 0)
+                Button("全部播放") {
+                    player.play(songs: store.snapshot.cloud, startIndex: 0, fallbackCoverURL: "", title: "我的音乐云盘")
+                    NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
+                }
+                .font(.system(size: 14))
+                .foregroundColor(Color(uiColor: Smartisan.accent))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                TextField("在云盘里搜索", text: $keyword)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                if !keyword.isEmpty {
+                    Button { keyword = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(Color(uiColor: Smartisan.divider))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(Color(red: 0.949, green: 0.941, blue: 0.918))
+
+            List {
+                ForEach(Array(visible.enumerated()), id: \.element.id) { _, song in
+                    SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
+                        let all = store.snapshot.cloud
+                        let index = all.firstIndex(where: { $0.id == song.id }) ?? 0
+                        player.play(songs: all, startIndex: index, fallbackCoverURL: "", title: "我的音乐云盘")
+                        NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 }
