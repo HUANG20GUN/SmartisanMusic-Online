@@ -223,3 +223,77 @@ struct MiniPlayerBar: View {
         }
     }
 }
+
+/// 纸纹底：平铺安卓原版 ablum_crosstexture_bg。
+struct PaperBackground: View {
+    var body: some View {
+        GeometryReader { proxy in
+            if let tile = Smartisan.image("ablum_crosstexture_bg") {
+                Image(uiImage: tile)
+                    .resizable(resizingMode: .tile)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+            } else {
+                Color(red: 0.925, green: 0.929, blue: 0.937)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// 拟物按键：normal / down 两张原版图，按下有缩放与投影变化。
+struct SkeuomorphicPressButton: View {
+    var normalName: String
+    var downName: String
+    var fallbackSymbol: String
+    var size: CGFloat = 52
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            EmptyView()
+        }
+        .buttonStyle(PressStyle(normalName: normalName, downName: downName, fallbackSymbol: fallbackSymbol, size: size))
+    }
+}
+
+private struct PressStyle: ButtonStyle {
+    var normalName: String
+    var downName: String
+    var fallbackSymbol: String
+    var size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if let normal = Smartisan.image(normalName) {
+                if configuration.isPressed, let down = Smartisan.image(downName) {
+                    Image(uiImage: down.withRenderingMode(.alwaysOriginal))
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Image(uiImage: normal.withRenderingMode(.alwaysOriginal))
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .offset(y: configuration.isPressed ? 1 : 0)
+                }
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.52))
+                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+            }
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(configuration.isPressed ? 0.96 : 1)
+        .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+/// 0.5pt 细分隔线
+struct Hairline: View {
+    var inset: CGFloat = 0
+    var body: some View {
+        Rectangle()
+            .fill(Color(uiColor: Smartisan.divider))
+            .frame(height: 0.5)
+            .padding(.leading, inset)
+    }
+}

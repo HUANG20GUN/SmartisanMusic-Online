@@ -17,6 +17,8 @@ final class PlayerEngine: ObservableObject {
     @Published var repeatMode: RepeatMode = .sequential
     @Published var statusText: String?
     @Published private(set) var isLoading = false
+    /// 歌曲没有专辑封面时用它兜底（点歌单播放时是歌单封面）
+    @Published private(set) var fallbackCover: String = ""
 
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -52,8 +54,14 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: - 队列播放
 
-    func play(songs: [NetEaseSong], startIndex: Int = 0, autoPlay: Bool = true) {
+    func play(
+        songs: [NetEaseSong],
+        startIndex: Int = 0,
+        autoPlay: Bool = true,
+        fallbackCoverURL: String = ""
+    ) {
         guard !songs.isEmpty else { return }
+        fallbackCover = fallbackCoverURL
         queue = songs
         currentIndex = min(max(startIndex, 0), songs.count - 1)
         positionMs = 0
@@ -170,6 +178,33 @@ final class PlayerEngine: ObservableObject {
         }
         currentIndex = next
         loadCurrent(autoPlay: true)
+    }
+
+    /// 搓碟开始时按需解析地址（没有缓存就现解析一次）
+    func audioURL(for songId: Int64) async -> String? {
+        if let cached = urlCache[songId], cached.expires > Date() { return cached.url }
+        return await resolveURL(songId: songId)
+    }
+
+    /// 搓碟按下时暂停，避免和搓碟音打架
+    func pauseForScratch() {
+        guard isPlaying else { return }
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    func resumeAfterScratch() {
+        guard player.currentItem != nil else { return }
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    /// 已缓存的播放地址（搓碟解码用，没有就让调用方自己解析）
+    func cachedAudioURL(for songId: Int64) -> String? {
+        if let cached = urlCache[songId], cached.expires > Date() { return cached.url }
+        return nil
     }
 
     private func resolveURL(songId: Int64) async -> String? {
@@ -372,9 +407,25 @@ final class PlayerEngine: ObservableObject {
             return
         }
         lyrics = .empty
+        let currentName = currentSong?.name ?? ""
+        let currentArtist = currentSong?.artist ?? ""
         Task {
-            let raw = await NetEaseAPI.lyric(songId: songId)
-            let parsed = LyricsParser.parse(raw)
+            var raw = await NetEaseAPI.lyric(songId: songId)
+            var parsed = LyricsParser.parse(raw)
+            // 云盘/本地导入的曲目往往没有歌词 id：按歌名+歌手搜索一次，命中同名同歌手再取歌词
+            if parsed.isEmpty, !currentName.isEmpty {
+                let matches = await NetEaseAPI.searchSongs(currentName)
+                let target = matches.first { song in
+                    song.name.caseInsensitiveCompare(currentName) == .orderedSame
+                        && (currentArtist.isEmpty
+                            || song.artist.localizedCaseInsensitiveContains(currentArtist)
+                            || currentArtist.localizedCaseInsensitiveContains(song.artist))
+                } ?? matches.first { $0.name.caseInsensitiveCompare(currentName) == .orderedSame }
+                if let target {
+                    raw = await NetEaseAPI.lyric(songId: target.id)
+                    parsed = LyricsParser.parse(raw)
+                }
+            }
             lyricsCache[songId] = parsed
             guard currentSong?.id == songId else { return }
             lyrics = parsed

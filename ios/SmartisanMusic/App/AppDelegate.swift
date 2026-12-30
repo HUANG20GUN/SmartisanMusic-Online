@@ -81,32 +81,88 @@ struct RootView: View {
     @State private var showPlayer = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TabView(selection: $selection) {
-                OnlineMusicView()
-                    .tabItem { Label("在线音乐", image: "tabbar_online") }
-                    .tag(0)
-                SongsView()
-                    .tabItem { Label("歌曲", image: "tabbar_song") }
-                    .tag(1)
-                PlaylistsView()
-                    .tabItem { Label("播放列表", image: "tabbar_playlist") }
-                    .tag(2)
-                MoreView()
-                    .tabItem { Label("更多", image: "tabbar_more") }
-                    .tag(3)
+        VStack(spacing: 0) {
+            ZStack {
+                switch selection {
+                case 0: OnlineMusicView()
+                case 1: SongsView()
+                case 2: PlaylistsView()
+                default: MoreView()
+                }
             }
-            .tint(Color(uiColor: Smartisan.playbackRed))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             MiniPlayerBar(onOpen: { showPlayer = true })
-                .padding(.bottom, 50)
+            SmartisanTabBar(selection: $selection)
         }
+        .background(Color.white)
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openPlayerRequested)) { _ in
             showPlayer = true
         }
+    }
+}
+
+/// 底栏：原版 tabbar 图标 + 选中态，选中深色、未选中灰，顶上 0.5pt 分隔线。
+struct SmartisanTabBar: View {
+    @Binding var selection: Int
+
+    private let items: [(title: String, icon: String)] = [
+        ("在线音乐", "tabbar_online"),
+        ("歌曲", "tabbar_song"),
+        ("播放列表", "tabbar_playlist"),
+        ("更多", "tabbar_more"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { index in
+                Button {
+                    guard selection != index else { return }
+                    selection = index
+                } label: {
+                    VStack(spacing: 3) {
+                        tabIcon(index: index, selected: selection == index)
+                            .frame(width: 26, height: 26)
+                        Text(items[index].title)
+                            .font(.system(size: 10))
+                            .foregroundColor(
+                                selection == index
+                                    ? Color(uiColor: Smartisan.primaryText)
+                                    : Color(uiColor: Smartisan.secondaryText)
+                            )
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(Color.white)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color(uiColor: Smartisan.divider))
+                .frame(height: 0.5)
+        }
+    }
+
+    private func tabIcon(index: Int, selected: Bool) -> some View {
+        let base = items[index].icon
+        let name = selected ? base + "_down" : base
+        if let image = Smartisan.image(name) {
+            return AnyView(
+                Image(uiImage: image.withRenderingMode(.alwaysOriginal))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            )
+        }
+        return AnyView(
+            Image(systemName: "circle")
+                .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+        )
     }
 }
 

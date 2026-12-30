@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// 更多：账号、音质说明、本地导入、关于、清除缓存。
 struct MoreView: View {
     @ObservedObject private var store = OnlineStore.shared
+    @ObservedObject private var settings = PlaybackSettings.shared
     @State private var showImporter = false
     @State private var importedCount = 0
     @State private var message: String?
@@ -36,6 +37,24 @@ struct MoreView: View {
                         }
                     }
                     .frame(height: 64)
+                }
+
+                Section {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("搓碟")
+                                .font(.system(size: 15))
+                                .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                            Text("在播放页按住黑胶盘拖动可搓碟；关掉后拖盘只转不改进度")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: $settings.scratchEnabled)
+                            .labelsHidden()
+                            .tint(Color(uiColor: Smartisan.accent))
+                    }
+                    .padding(.vertical, 4)
                 }
 
                 Section {

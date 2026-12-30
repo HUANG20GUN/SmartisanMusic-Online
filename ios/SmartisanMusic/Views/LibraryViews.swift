@@ -53,7 +53,7 @@ struct SongsView: View {
                 List {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                         SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
-                            player.play(songs: songs, startIndex: index)
+                            player.play(songs: songs, startIndex: index, fallbackCoverURL: "")
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
                         .listRowInsets(EdgeInsets())
@@ -187,7 +187,7 @@ struct PlaylistsView: View {
                 List {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                         SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
-                            player.play(songs: songs, startIndex: index)
+                            player.play(songs: songs, startIndex: index, fallbackCoverURL: "")
                             NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
                         }
                         .listRowInsets(EdgeInsets())
