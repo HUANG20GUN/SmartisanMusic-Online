@@ -53,6 +53,7 @@ enum Weapi {
         guard keyBytes.count == 16, ivBytes.count == 16 else { return Data() }
         var outLength = 0
         var out = Data(count: data.count + kCCBlockSizeAES128)
+        let outCapacity = out.count
         let status: CCCryptorStatus = out.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { dataPtr in
                 keyBytes.withUnsafeBytes { keyPtr in
@@ -64,7 +65,7 @@ enum Weapi {
                             keyPtr.baseAddress, keyBytes.count,
                             ivPtr.baseAddress,
                             dataPtr.baseAddress, data.count,
-                            outPtr.baseAddress, out.count,
+                            outPtr.baseAddress, outCapacity,
                             &outLength
                         )
                     }
