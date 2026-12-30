@@ -82,6 +82,7 @@ private sealed interface OnlineSection {
 internal fun OnlineMusicPage(
     active: Boolean,
     onClose: () -> Unit,
+    showRootBack: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -348,18 +349,22 @@ internal fun OnlineMusicPage(
         SmartisanTitleBar(
             title = openedSection?.title ?: "在线音乐",
             navigationIcon =
-                SmartisanTitleBarAction(
-                    iconRes = R.drawable.standard_icon_back_selector,
-                    contentDescription = "返回",
-                    onClick = {
-                        if (openedSection != null) {
-                            openedSection = null
-                            sectionTracks = emptyList()
-                        } else {
-                            onClose()
-                        }
-                    },
-                ),
+                if (openedSection != null || showRootBack) {
+                    SmartisanTitleBarAction(
+                        iconRes = R.drawable.standard_icon_back_selector,
+                        contentDescription = "返回",
+                        onClick = {
+                            if (openedSection != null) {
+                                openedSection = null
+                                sectionTracks = emptyList()
+                            } else {
+                                onClose()
+                            }
+                        },
+                    )
+                } else {
+                    null
+                },
             actions =
                 buildList {
                     if (openedSection == null && loggedIn) {

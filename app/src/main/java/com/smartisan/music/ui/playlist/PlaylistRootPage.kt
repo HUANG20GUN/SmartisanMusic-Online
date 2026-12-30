@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.smartisan.music.R
 import com.smartisan.music.data.playlist.UserPlaylistSummary
-import com.smartisan.music.online.NetEasePlaylist
 import com.smartisan.music.ui.components.*
 import com.smartisan.music.ui.library.LibraryBlank
 import com.smartisan.music.ui.library.LibraryDivider
@@ -43,10 +42,6 @@ import com.smartisan.music.ui.library.rememberLibraryListEntrance
 internal fun PlaylistRootPage(
     active: Boolean,
     playlists: List<UserPlaylistSummary>,
-    onlinePlaylists: List<NetEasePlaylist> = emptyList(),
-    onlinePlaylistsVisible: Boolean = false,
-    onlineLoadingPlaylistId: Long? = null,
-    onOnlinePlaylistClick: (NetEasePlaylist) -> Unit = {},
     editMode: Boolean,
     selectedPlaylistIds: Set<String>,
     onCreatePlaylist: () -> Unit,
@@ -112,12 +107,6 @@ internal fun PlaylistRootPage(
                             ),
                     )
                 }
-                if (onlinePlaylistsVisible)
-                    OnlinePlaylistSection(
-                        playlists = onlinePlaylists,
-                        loadingPlaylistId = onlineLoadingPlaylistId,
-                        onClick = onOnlinePlaylistClick,
-                    )
                 if (playlists.isEmpty())
                     LibraryBlank(
                         R.drawable.blank_playlist,
@@ -326,131 +315,4 @@ private fun PlaylistSummaryRow(
 
 internal val PlaylistEditEasing = Easing {
     ((kotlin.math.cos((it + 1) * Math.PI) / 2.0) + 0.5).toFloat()
-}
-
-private const val MaxOnlinePlaylistsOnRoot = 6
-
-/**
- * 首页播放列表页里的「在线歌单」区：只列歌单条目，点一次才去拉这个歌单的曲目并开始播放。
- * 目录本身不落本地库，避免像上一版那样把几千首在线曲目并进本地列表把界面拖死。
- */
-@Composable
-private fun OnlinePlaylistSection(
-    playlists: List<NetEasePlaylist>,
-    loadingPlaylistId: Long?,
-    onClick: (NetEasePlaylist) -> Unit,
-) {
-    val shown = remember(playlists) { playlists.take(MaxOnlinePlaylistsOnRoot) }
-    Column(Modifier.fillMaxWidth()) {
-        BasicText(
-            "在线歌单",
-            Modifier.fillMaxWidth()
-                .padding(
-                    start = dimensionResource(R.dimen.listview_items_margin_right),
-                    top = 14.dp,
-                    bottom = 6.dp,
-                ),
-            style =
-                TextStyle(
-                    color = colorResource(R.color.setting_item_summary_text_color),
-                    fontSize = smartisanTextSize(R.dimen.text_size_micro),
-                    platformStyle = PlatformTextStyle(includeFontPadding = true),
-                ),
-        )
-        shown.forEach { playlist ->
-            OnlinePlaylistRow(
-                playlist = playlist,
-                loading = loadingPlaylistId == playlist.id,
-                onClick = { onClick(playlist) },
-            )
-            LibraryDivider()
-        }
-        if (playlists.size > shown.size) {
-            BasicText(
-                "还有 ${playlists.size - shown.size} 个歌单，见「更多 - 在线音乐」",
-                Modifier.fillMaxWidth()
-                    .padding(
-                        start = dimensionResource(R.dimen.listview_items_margin_right),
-                        top = 8.dp,
-                        bottom = 8.dp,
-                    ),
-                style =
-                    TextStyle(
-                        color = colorResource(R.color.setting_item_summary_text_color),
-                        fontSize = smartisanTextSize(R.dimen.text_size_micro),
-                        platformStyle = PlatformTextStyle(includeFontPadding = true),
-                    ),
-            )
-        }
-    }
-}
-
-@Composable
-private fun OnlinePlaylistRow(
-    playlist: NetEasePlaylist,
-    loading: Boolean,
-    onClick: () -> Unit,
-) {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectSmartisanPressedAsState()
-    Row(
-        Modifier.fillMaxWidth()
-            .height(dimensionResource(R.dimen.listview_item_height))
-            .clipToBounds()
-            .smartisanPainterBackground(
-                rememberSmartisanDrawablePainter(R.drawable.listview_selector, pressed = pressed)
-            )
-            .clickable(source, null, onClick = smartisanClick(onClick)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Spacer(Modifier.width(dimensionResource(R.dimen.listview_items_margin_right)))
-        Column(Modifier.weight(1f)) {
-            BasicText(
-                playlist.name,
-                Modifier.fillMaxWidth(),
-                style =
-                    TextStyle(
-                        color =
-                            smartisanPressedTextColor(
-                                colorResource(R.color.setting_item_text_color),
-                                pressed,
-                            ),
-                        fontSize = smartisanTextSize(R.dimen.text_size_large),
-                        platformStyle = PlatformTextStyle(includeFontPadding = true),
-                    ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            BasicText(
-                if (loading) {
-                    "正在拉取歌曲…"
-                } else {
-                    "${playlist.trackCount} 首 · 网易云"
-                },
-                Modifier.fillMaxWidth().padding(top = 3.dp),
-                style =
-                    TextStyle(
-                        color =
-                            smartisanPressedTextColor(
-                                colorResource(R.color.setting_item_summary_text_color),
-                                pressed,
-                            ),
-                        fontSize = smartisanTextSize(R.dimen.text_size_micro),
-                        platformStyle = PlatformTextStyle(includeFontPadding = true),
-                    ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Box(
-            Modifier.padding(end = dimensionResource(R.dimen.listview_items_margin_right))
-                .fillMaxHeight(),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Image(
-                rememberSmartisanDrawablePainter(R.drawable.arrow3_selector, pressed = pressed),
-                null,
-            )
-        }
-    }
 }

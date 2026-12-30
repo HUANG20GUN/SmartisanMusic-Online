@@ -11,6 +11,7 @@
     <string name="tab_directory">文件夹</string>
     <string name="tab_play_list">播放列表</string>
     <string name="tab_artist">艺术家</string>
+    <string name="tab_online_music">在线音乐</string>
     <string name="tab_album">专辑</string>
     <string name="tab_song">歌曲</string>
     <string name="new_playlist">新建播放列表</string>

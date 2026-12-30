@@ -197,6 +197,30 @@ internal object NetEaseApi {
         return ids.mapNotNull { result[it] }
     }
 
+    /**
+     * 取歌词文本。参数与官方 module/lyric.js 一致：id、tv/lv/rv/kv 全 -1、_nmclfl=1。
+     * 优先返回逐字歌词 yrc（会员才有），没有就退回普通 lrc。
+     */
+    suspend fun lyricText(songId: Long): String? {
+        val json =
+            NetEaseHttp.post(
+                "song/lyric",
+                mapOf(
+                    "id" to songId.toString(),
+                    "tv" to "-1",
+                    "lv" to "-1",
+                    "rv" to "-1",
+                    "kv" to "-1",
+                    "_nmclfl" to "1",
+                ),
+            )
+        fun pick(node: String): String? {
+            val text = json.optJSONObject(node)?.optString("lyric").orEmpty()
+            return text.takeIf { it.isNotBlank() && it != "null" }
+        }
+        return pick("yrc") ?: pick("lrc")
+    }
+
     suspend fun dailySongs(): List<NetEaseSong> {
         val json = NetEaseHttp.post("v3/discovery/recommend/songs")
         val array = json.optJSONObject("data")?.optJSONArray("dailySongs") ?: return emptyList()

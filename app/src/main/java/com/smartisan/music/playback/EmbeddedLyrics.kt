@@ -5,6 +5,9 @@ package com.smartisan.music.playback
 
 import android.content.Context
 import androidx.media3.common.MediaItem
+import com.smartisan.music.online.NetEaseApi
+import com.smartisan.music.online.isNetEasePlaybackItem
+import com.smartisan.music.online.netEaseSongId
 import androidx.media3.common.Metadata
 import androidx.media3.common.Tracks
 import androidx.media3.container.MdtaMetadataEntry
@@ -56,6 +59,18 @@ internal suspend fun loadEmbeddedLyrics(
     mediaItem: MediaItem,
 ): EmbeddedLyrics? {
     mediaItem.localConfiguration?.uri ?: return null
+
+    // 在线（网易云）曲目没有内嵌歌词，走 song/lyric 接口取 LRC/YRC 再交给同一套解析
+    if (mediaItem.isNetEasePlaybackItem()) {
+        val songId = mediaItem.netEaseSongId() ?: return null
+        return try {
+            NetEaseApi.lyricText(songId)?.let { raw -> parseEmbeddedLyricsText(raw) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     return try {
         MetadataRetriever.Builder(context, mediaItem).build().use { retriever ->

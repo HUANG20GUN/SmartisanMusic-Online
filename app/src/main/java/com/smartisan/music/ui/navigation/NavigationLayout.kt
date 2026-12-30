@@ -118,12 +118,13 @@ data class NavigationLayout(
 internal val DefaultDestinationOrder =
     listOf(
         MusicDestination.Playlist,
-        MusicDestination.Artist,
+        MusicDestination.OnlineMusic,
         MusicDestination.Album,
         MusicDestination.Songs,
         MusicDestination.Genre,
         MusicDestination.LovedSongs,
         MusicDestination.Folder,
+        MusicDestination.Artist,
     )
 
 internal const val MinBottomDestinationCount = 2
@@ -147,8 +148,24 @@ internal fun normalizedNavigationLayout(
             }
         }
     }
+    // 老版本存的布局里没有「在线音乐」这一项：让在线音乐顶替「艺术家」原来的位置，
+    // 艺术家整体沉到末尾（落到“更多”），与默认布局保持一致。
+    val legacyWithoutOnlineMusic =
+        !routes.any { it == MusicDestination.OnlineMusic.route }
+    val finalOrder =
+        if (legacyWithoutOnlineMusic) {
+            val artistIndex = ordered.indexOf(MusicDestination.Artist)
+            val rest = ordered.filter { it != MusicDestination.Artist }.toMutableList()
+            if (MusicDestination.OnlineMusic !in rest) {
+                val insertAt = if (artistIndex >= 0) artistIndex.coerceIn(0, rest.size) else 1.coerceIn(0, rest.size)
+                rest.add(insertAt, MusicDestination.OnlineMusic)
+            }
+            rest + MusicDestination.Artist
+        } else {
+            ordered
+        }
     return NavigationLayout(
-        orderedDestinations = ordered,
+        orderedDestinations = finalOrder,
         bottomCount = bottomCount.coerceIn(MinBottomDestinationCount, MaxBottomDestinationCount),
     )
 }

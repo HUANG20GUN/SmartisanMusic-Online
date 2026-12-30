@@ -20,6 +20,7 @@ import com.smartisan.music.data.settings.AudioFxPreset
 import com.smartisan.music.data.settings.NavigationSettings
 import com.smartisan.music.data.settings.PlaybackSettings
 import com.smartisan.music.data.settings.ThemeMode
+import com.smartisan.music.online.OnlineMusicPage
 import com.smartisan.music.ui.album.AlbumPage
 import com.smartisan.music.ui.album.AlbumViewMode
 import com.smartisan.music.ui.artist.ArtistPage
@@ -150,6 +151,13 @@ internal fun MusicTabContent(
                     onRequestAddToQueue = onRequestAddToQueue,
                     onTrackMoreClick = onLibraryTrackMoreClick,
                     artistSettings = artistSettings,
+                    modifier = activePageModifier,
+                )
+            MusicDestination.OnlineMusic ->
+                OnlineMusicPage(
+                    active = true,
+                    onClose = {},
+                    showRootBack = false,
                     modifier = activePageModifier,
                 )
             MusicDestination.Playlist ->
