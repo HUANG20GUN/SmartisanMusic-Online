@@ -72,6 +72,10 @@ jobs:
           APP="build/Build/Products/Release-iphoneos/SmartisanMusic.app"
           rm -rf pkg-carplay && mkdir -p pkg-carplay/Payload
           cp -R "$APP" pkg-carplay/Payload/
+          # CarPlay 是独立 scene，多场景开关在 CarPlay 包里必须为 true
+          # （普通包保持 Info.plist 里的 false：单窗口运行时系统才不会为「正在播放卡片」另开 scene）
+          /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true" \
+            pkg-carplay/Payload/SmartisanMusic.app/Info.plist
           # 保留 CarPlay scene 配置，并在打包前做 ad-hoc 签名把 entitlement 真正嵌进可执行文件
           codesign --force --deep --sign - \
             --entitlements SmartisanMusic/SmartisanMusic.entitlements \

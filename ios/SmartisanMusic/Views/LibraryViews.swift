@@ -10,6 +10,21 @@ struct SongsView: View {
     @State private var showPicker = false
 
     var body: some View {
+        NavigationStack {
+            page
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showPicker) {
+                    if let song = pickerSong { PlaylistPickerView(song: song) }
+                }
+        }
+        .onAppear {
+            if store.loggedIn && store.snapshot.updatedAt == .distantPast {
+                store.syncAll()
+            }
+        }
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             SmartisanNavigationBar(
                 title: "歌曲",
@@ -80,14 +95,6 @@ struct SongsView: View {
             }
         }
         .background(Color.clear)
-        .sheet(isPresented: $showPicker) {
-            if let song = pickerSong { PlaylistPickerView(song: song) }
-        }
-        .onAppear {
-            if store.loggedIn && store.snapshot.updatedAt == .distantPast {
-                store.syncAll()
-            }
-        }
     }
 
     private var songs: [NetEaseSong] {

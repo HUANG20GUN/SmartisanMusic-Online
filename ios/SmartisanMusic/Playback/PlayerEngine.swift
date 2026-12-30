@@ -42,10 +42,8 @@ final class PlayerEngine: ObservableObject {
     @Published var repeatMode: RepeatMode = .sequential
     @Published private(set) var statusText: String?
     @Published private(set) var isLoading = false
-    /// 播放器音量（底部音量条用）
-    @Published var volume: Float = 1.0 {
-        didSet { player.volume = min(max(volume, 0), 1) }
-    }
+    /// 系统音量（底部音量条直接控制系统音量；AVPlayer.volume 固定 1.0 不参与音量）
+    @Published private(set) var volume: Float = SystemVolume.shared.value
     /// 音质，切换后下一首生效
     @Published var quality: AudioQuality = .exhigh {
         didSet {
@@ -74,6 +72,7 @@ final class PlayerEngine: ObservableObject {
     private var restoredSongId: Int64 = 0
     private var stopAfterCurrent = false
     private var sleepTask: Task<Void, Never>?
+    private var volumeObserver: AnyCancellable?
 
     private var restoreURL: URL {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -91,6 +90,14 @@ final class PlayerEngine: ObservableObject {
     private init() {
         configureAudioSession()
         addObservers()
+        player.volume = 1.0
+        // 系统音量（侧边键 / 控制中心）变化 → 同步到播放页音量条
+        volumeObserver = SystemVolume.shared.$value.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, abs(self.volume - value) > 0.001 else { return }
+                self.volume = value
+            }
+        }
         if let raw = UserDefaults.standard.string(forKey: "playback.quality"),
            let stored = AudioQuality(rawValue: raw) {
             quality = stored
@@ -176,6 +183,12 @@ final class PlayerEngine: ObservableObject {
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
         self.positionMs = max(0, positionMs)
         updateNowPlaying()
+    }
+
+    /// 拖音量条 → 改系统音量
+    func setVolume(_ value: Float) {
+        SystemVolume.shared.set(value)
+        volume = SystemVolume.shared.value
     }
 
     func cycleRepeatMode() {
@@ -452,15 +465,15 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// 到点淡出：音量 12 步降到 0，再暂停并把音量还回去（安卓没有这个逻辑，属于本轮新增）
+    /// 到点淡出：只调 AVPlayer.volume（App 内乘数，12 步降到 0），暂停后恢复 1.0，
+    /// 不动系统音量，避免和音量条打架。
     private func fadeOutAndPause() async {
-        let original = player.volume
         for step in stride(from: 1.0, through: 0.0, by: -1.0 / 12.0) {
-            player.volume = Float(max(original * Float(step), 0))
+            player.volume = Float(max(step, 0))
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
         player.pause()
-        player.volume = original
+        player.volume = 1.0
         isPlaying = false
         sleepTimerText = nil
         sleepTask = nil

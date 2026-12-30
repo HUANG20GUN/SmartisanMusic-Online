@@ -24,8 +24,10 @@
 	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
+		<!-- 单窗口 App：不支持多场景。设为 true 时 UIKit 允许为「正在播放卡片」等系统入口
+		     新开一个 UIWindowScene，真机表现为点灵动岛没反应、进 App 后灵动岛也不收起。 -->
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<true/>
+		<false/>
 		<key>UISceneConfigurations</key>
 		<dict>
 			<key>UIWindowSceneSessionRoleApplication</key>

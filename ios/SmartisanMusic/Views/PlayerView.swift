@@ -40,6 +40,14 @@ struct PlayerView: View {
     @State private var progressDragging = false
     @State private var progressDragValue: Double = 0
 
+    // 拖唱针调进度（安卓 NeedleSeek）
+    @State private var needleSeekActive = false
+    @State private var needleSeekStarted = false
+    @State private var needlePreviewRotation: Double?
+    @State private var needleTargetMs: Int?
+    @State private var needleResumeAfter = false
+    @State private var stageTouchAt: Date = .distantPast
+
     // 照安卓常量
     private let msPerDegree: Double = 1800.0 / 360.0
     private let playbackVelocity: Double = 360.0 * 1000.0 / 15_500.0
@@ -58,6 +66,16 @@ struct PlayerView: View {
     private let axisRatio: CGFloat = 62.0 / 1080.0
 
     var body: some View {
+        NavigationStack {
+            page
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showPlaylistPicker) {
+                    if let song = pickerSong { PlaylistPickerView(song: song) }
+                }
+        }
+    }
+
+    private var page: some View {
         ZStack {
             PaperBackground()
             VStack(spacing: 0) {
@@ -82,7 +100,8 @@ struct PlayerView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 40)
                 .onEnded { value in
-                    // 只在页面上部下滑关闭，避免和盘面搓碟抢手势
+                    // 只在页面上部下滑关闭，并避开盘面搓碟/拖唱针
+                    guard Date().timeIntervalSince(stageTouchAt) > 0.4 else { return }
                     let screenHeight = UIScreen.main.bounds.height
                     guard value.startLocation.y < screenHeight * 0.32 else { return }
                     if value.translation.height > 120, abs(value.translation.width) < 120 {
@@ -93,6 +112,7 @@ struct PlayerView: View {
         .onAppear {
             rotationAnchor = Date()
             rotationRunning = player.isPlaying
+            SystemVolume.shared.attachIfNeeded()
         }
         .onChange(of: player.isPlaying) { playing in
             let now = Date()
@@ -109,11 +129,6 @@ struct PlayerView: View {
             ScratchAudioEngine.shared.stop()
         }
         .sheet(isPresented: $showQueue) { queueSheet }
-        .sheet(isPresented: $showPlaylistPicker) {
-            if let song = pickerSong {
-                PlaylistPickerView(song: song)
-            }
-        }
     }
 
     // MARK: - 顶栏（歌名/歌手居中，照安卓）
@@ -212,10 +227,12 @@ struct PlayerView: View {
                     .padding(.top, diameter * 25.5 / 360)
                     .padding(.trailing, diameter * 2.5 / 360)
             }
+            .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
+            .contentShape(Rectangle())
+            .gesture(stageGesture(diameter: diameter))
             .overlay(alignment: .topLeading) {
                 moreButton(diameter: diameter)
             }
-            .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -263,7 +280,6 @@ struct PlayerView: View {
         }
         .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
         .contentShape(Circle())
-        .gesture(scratchGesture(diameter: diameter))
     }
 
     /// 盘面左上角的「更多」：红心 / 收藏到歌单 / 搓碟开关（照安卓 12dp、38dp 边距，按钮 31dp）
@@ -302,6 +318,7 @@ struct PlayerView: View {
     }
 
     private var needleAngle: Double {
+        if let needlePreviewRotation { return needlePreviewRotation }
         guard player.currentSong != nil else { return 0 }
         if previewMs != nil { return 12 + 22.3 * currentProgress }
         return player.positionMs > 0 || player.isPlaying ? 12 + 22.3 * currentProgress : 0
@@ -324,16 +341,154 @@ struct PlayerView: View {
         }
         .frame(width: w, height: h)
         .rotationEffect(.degrees(needleAngle), anchor: UnitPoint(x: 48.0 / 73.3, y: 28.0 / 310.0))
-        .animation(scratchActive ? nil : .easeInOut(duration: 0.22), value: needleAngle)
+        .animation(scratchActive || needleSeekActive ? nil : .easeInOut(duration: 0.22), value: needleAngle)
         .allowsHitTesting(false)
     }
 
     // MARK: - 搓碟 / 轻点手势
 
-    private func scratchGesture(diameter: CGFloat) -> some Gesture {
+    /// 舞台手势：按下点落在唱针针头区域 → 拖唱针调进度；落在盘面 → 搓碟/点开歌词。
+    private func stageGesture(diameter: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in handleDrag(location: value.location, diameter: diameter) }
-            .onEnded { _ in endDrag() }
+            .onChanged { value in
+                if pressStartPoint == nil {
+                    let start = value.startLocation
+                    if isWithinNeedleRegion(start, diameter: diameter) {
+                        needleSeekActive = true
+                        pressStartPoint = start
+                        pressStartAt = Date()
+                    } else if isInsideDisc(start, diameter: diameter) {
+                        needleSeekActive = false
+                        pressStartPoint = start
+                        pressStartAt = Date()
+                    } else {
+                        return   // 盘外空白，忽略
+                    }
+                }
+                stageTouchAt = Date()
+                if needleSeekActive {
+                    updateNeedleDrag(to: value.location, diameter: diameter)
+                } else {
+                    handleDrag(location: value.location, diameter: diameter)
+                }
+            }
+            .onEnded { _ in
+                if needleSeekActive {
+                    finishNeedleDrag()
+                    pressStartPoint = nil
+                    pressStartAt = nil
+                } else {
+                    endDrag()
+                }
+                needleSeekActive = false
+            }
+    }
+
+    // MARK: - 拖唱针调进度（照安卓 NeedleSeek：区域 = 针身下 20%，角度 12°…34.3° 对应 0-100%）
+
+    private struct NeedleMetrics {
+        var width: CGFloat
+        var height: CGFloat
+        var left: CGFloat
+        var top: CGFloat
+        var pivot: CGPoint
+        var reference: CGPoint
+    }
+
+    private func needleMetrics(_ diameter: CGFloat) -> NeedleMetrics {
+        let w = diameter * CGFloat(73.3 / 360)
+        let h = diameter * CGFloat(310.0 / 360)
+        let left = diameter - diameter * CGFloat(2.5 / 360) - w
+        let top = diameter * CGFloat(25.5 / 360)
+        return NeedleMetrics(
+            width: w,
+            height: h,
+            left: left,
+            top: top,
+            pivot: CGPoint(x: left + w * CGFloat(48.0 / 73.3), y: top + h * CGFloat(28.0 / 310.0)),
+            reference: CGPoint(x: left + w / 2, y: top + h * 0.8)
+        )
+    }
+
+    /// 按住的地方（已随针旋转）反算到针自身坐标系：安卓 OriginalNeedleTouchStartRatio = 0.8，
+    /// 即针身下 20% 是抓取区，iOS 上向外各放 6pt 方便手指按到。
+    private func isWithinNeedleRegion(_ point: CGPoint, diameter: CGFloat) -> Bool {
+        let m = needleMetrics(diameter)
+        let rad = -needleAngle * Double.pi / 180
+        let dx = Double(point.x - m.pivot.x)
+        let dy = Double(point.y - m.pivot.y)
+        let rx = dx * cos(rad) - dy * sin(rad)
+        let ry = dx * sin(rad) + dy * cos(rad)
+        let localX = rx + Double(m.width) * 48.0 / 73.3
+        let localY = ry + Double(m.height) * 28.0 / 310.0
+        return localX >= -6 && localX <= Double(m.width) + 6
+            && localY >= Double(m.height) * 0.72
+            && localY <= Double(m.height) + 10
+    }
+
+    private func isInsideDisc(_ point: CGPoint, diameter: CGFloat) -> Bool {
+        let center = CGPoint(x: diameter / 2, y: diameter * 1070.0 / 1080.0 / 2)
+        return hypot(point.x - center.x, point.y - center.y) <= diameter / 2
+    }
+
+    /// 手指相对底座枢轴的转角 → 唱针旋转角，夹在 0…34.3°（安卓 needleSeekRotationFromPoint）
+    private func needleRotation(for point: CGPoint, diameter: CGFloat) -> Double {
+        let m = needleMetrics(diameter)
+        let neutral = atan2(Double(m.reference.y - m.pivot.y), Double(m.reference.x - m.pivot.x)) * 180 / .pi
+        let angle = atan2(Double(point.y - m.pivot.y), Double(point.x - m.pivot.x)) * 180 / .pi
+        var delta = angle - neutral
+        while delta > 180 { delta -= 360 }
+        while delta < -180 { delta += 360 }
+        return min(max(delta, 0), 34.3)
+    }
+
+    /// 旋转角 → 进度：12° 是开头，12+22.3° 是结尾（安卓 needleSeekPositionFromRotation）
+    private func needlePosition(for rotation: Double) -> Int? {
+        guard player.durationMs > 0, rotation >= 12 else { return nil }
+        let fraction = min(max((rotation - 12) / 22.3, 0), 1)
+        return Int((Double(player.durationMs) * fraction).rounded())
+    }
+
+    private func updateNeedleDrag(to point: CGPoint, diameter: CGFloat) {
+        let rotation = needleRotation(for: point, diameter: diameter)
+        let position = needlePosition(for: rotation)
+
+        if !needleSeekStarted {
+            guard let start = pressStartPoint else { return }
+            let moved = hypot(point.x - start.x, point.y - start.y)
+            let movingToOutsideOrStart = (position == nil || (position ?? 0) <= 1_000)
+            // 安卓 shouldStartNeedleSeekDrag：本来已经播过 1 秒，往开头/盘外拖要够 36dp 才算数
+            if player.positionMs > 1_000, movingToOutsideOrStart, moved < diameter * 36.0 / 360 { return }
+            needleSeekStarted = true
+            needleResumeAfter = player.isPlaying
+            if needleResumeAfter { player.pauseForScratch() }
+            needlePreviewRotation = rotation
+            needleTargetMs = position
+            previewMs = position ?? 0
+            return
+        }
+        needlePreviewRotation = rotation
+        needleTargetMs = position
+        previewMs = position ?? 0
+    }
+
+    private func finishNeedleDrag() {
+        defer {
+            needleSeekStarted = false
+            needlePreviewRotation = nil
+        }
+        guard needleSeekStarted else { return }
+        if let target = needleTargetMs {
+            player.seek(to: target)
+            previewMs = nil
+            if needleResumeAfter { player.resumeAfterScratch() }
+        } else {
+            // 拖到盘外 = 回到开头并停下（安卓 needleParkedOutside）
+            player.seek(to: 0)
+            previewMs = nil
+        }
+        needleResumeAfter = false
+        needleTargetMs = nil
     }
 
     private func handleDrag(location: CGPoint, diameter: CGFloat) {
@@ -641,7 +796,8 @@ struct PlayerView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         let v = min(max(value.location.x / max(width, 1), 0), 1)
-                        player.volume = Float(v)
+                        // 直接控制系统音量（MPVolumeView 内部滑块），AVPlayer.volume 固定 1.0
+                        player.setVolume(Float(v))
                     }
             )
         }

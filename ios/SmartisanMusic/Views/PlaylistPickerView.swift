@@ -14,11 +14,14 @@ struct PlaylistPickerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("取消") { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Text("收藏到歌单")
                     .font(.system(size: 16, weight: .medium))
@@ -94,6 +97,7 @@ struct PlaylistPickerView: View {
             }
         }
         .background { PaperBackground() }
+        .toolbar(.hidden, for: .navigationBar)
         .presentationDetents([.medium, .large])
     }
 
