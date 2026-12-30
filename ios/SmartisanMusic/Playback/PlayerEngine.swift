@@ -221,7 +221,7 @@ final class PlayerEngine: ObservableObject {
             if pendingResumeMs > 0, songId == restoredSongId {
                 let resume = pendingResumeMs
                 pendingResumeMs = 0
-                player.seek(
+                _ = await player.seek(
                     to: CMTime(value: CMTimeValue(resume), timescale: 1000),
                     toleranceBefore: .zero,
                     toleranceAfter: .zero
