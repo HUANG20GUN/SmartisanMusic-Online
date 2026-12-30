@@ -1,4 +1,5 @@
 import AVFoundation
+import CarPlay
 import Combine
 import MediaPlayer
 import UIKit
@@ -73,6 +74,11 @@ final class PlayerEngine: ObservableObject {
     private var stopAfterCurrent = false
     private var sleepTask: Task<Void, Never>?
     private var volumeObserver: AnyCancellable?
+    private var volumeDragging = false
+    private var volumeIgnoreUntil: Date = .distantPast
+    /// App 在前台时暂存 Now Playing（前台不显示灵动岛卡片），退到后台立刻还原
+    private var appActive = false
+    private var heldNowPlaying: [String: Any]?
 
     private var restoreURL: URL {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -94,10 +100,16 @@ final class PlayerEngine: ObservableObject {
         // 系统音量（侧边键 / 控制中心）变化 → 同步到播放页音量条
         volumeObserver = SystemVolume.shared.$value.sink { [weak self] value in
             Task { @MainActor in
-                guard let self, abs(self.volume - value) > 0.001 else { return }
+                guard let self else { return }
+                if self.volumeDragging { return }                      // 拖动期间滑块只跟手指
+                if Date() < self.volumeIgnoreUntil,
+                   abs(self.volume - value) < 0.2 { return }           // 吞掉自己设置后的量化回声
+                guard abs(self.volume - value) > 0.001 else { return }
                 self.volume = value
             }
         }
+        appActive = UIApplication.shared.applicationState == .active
+        observeAppActive()
         if let raw = UserDefaults.standard.string(forKey: "playback.quality"),
            let stored = AudioQuality(rawValue: raw) {
             quality = stored
@@ -185,10 +197,22 @@ final class PlayerEngine: ObservableObject {
         updateNowPlaying()
     }
 
-    /// 拖音量条 → 改系统音量
+    /// 拖音量条 → 改系统音量。拖动期间值完全跟手指走（不等 KVO 回报），
+    /// 系统音量本身是 16 级硬件档，KVO 回报是量化值，所以拖动期间必须屏蔽它。
     func setVolume(_ value: Float) {
-        SystemVolume.shared.set(value)
-        volume = SystemVolume.shared.value
+        let clamped = min(max(value, 0), 1)
+        volume = clamped
+        SystemVolume.shared.set(clamped)
+    }
+
+    func beginVolumeDrag() {
+        volumeDragging = true
+    }
+
+    /// 松手：滑块停在手指位置；随后 0.35 秒内吞掉自己这次设置造成的量化回声，不回跳。
+    func endVolumeDrag() {
+        volumeDragging = false
+        volumeIgnoreUntil = Date().addingTimeInterval(0.35)
     }
 
     func cycleRepeatMode() {
@@ -523,6 +547,7 @@ final class PlayerEngine: ObservableObject {
 
     func updateNowPlaying() {
         guard let song = currentSong else {
+            heldNowPlaying = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
@@ -539,9 +564,62 @@ final class PlayerEngine: ObservableObject {
         if let artwork = currentArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
         }
+
+        if appActive && !carPlayConnected {
+            // App 在前台：不交给系统，灵动岛/锁屏卡片随前台收起；退后台立刻还原。
+            // 接了 CarPlay 时不能按，否则车机的「正在播放」会空。
+            heldNowPlaying = info
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+
+        applyNowPlaying(info)
+    }
+
+    private var carPlayConnected: Bool {
+        UIApplication.shared.connectedScenes.contains { $0 is CPTemplateApplicationScene }
+    }
+
+    /// 真正写系统「正在播放」：补状态字段并把 parent application 指回本机 Bundle ID。
+    private func applyNowPlaying(_ info: [String: Any]) {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        // 同步播放状态，让系统「正在播放」卡片（含灵动岛）拿到明确状态
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        // 侧载重签名后「正在播放」的 parent application 常和真实 Bundle ID 不一致，
+        // 点灵动岛/锁屏卡片就会进不去 App（YTMACE v0.2.1 同款修法）
+        NowPlayingParent.apply()
+    }
+
+    /// 前台/后台切换：前台按住 Now Playing，退到后台立刻还原。
+    private func observeAppActive() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.appActive = true
+                if self.currentSong != nil {
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+                }
+            }
+        }
+        center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.appActive = false
+                if let held = self.heldNowPlaying {
+                    self.applyNowPlaying(held)
+                } else {
+                    self.updateNowPlaying()
+                }
+            }
+        }
     }
 
     /// 锁屏封面优先级：歌曲封面 → fallbackCover（歌单封面）→ 默认黑胶图，保证不空白。

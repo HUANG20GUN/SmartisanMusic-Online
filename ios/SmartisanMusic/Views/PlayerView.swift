@@ -47,6 +47,7 @@ struct PlayerView: View {
     @State private var needleTargetMs: Int?
     @State private var needleResumeAfter = false
     @State private var stageTouchAt: Date = .distantPast
+    @State private var volumeDragging = false
 
     // 照安卓常量
     private let msPerDegree: Double = 1800.0 / 360.0
@@ -795,9 +796,14 @@ struct PlayerView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        if !volumeDragging { volumeDragging = true; player.beginVolumeDrag() }
                         let v = min(max(value.location.x / max(width, 1), 0), 1)
-                        // 直接控制系统音量（MPVolumeView 内部滑块），AVPlayer.volume 固定 1.0
+                        // 连续赋值控制系统音量；拖动期间滑块只跟手指，不等 KVO 的量化回报
                         player.setVolume(Float(v))
+                    }
+                    .onEnded { _ in
+                        volumeDragging = false
+                        player.endVolumeDrag()
                     }
             )
         }
