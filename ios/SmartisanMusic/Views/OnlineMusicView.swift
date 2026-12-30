@@ -1,0 +1,492 @@
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+
+struct OnlineMusicView: View {
+    @ObservedObject private var store = OnlineStore.shared
+    @ObservedObject private var player = PlayerEngine.shared
+    @State private var openedPlaylist: NetEasePlaylist?
+    @State private var showSearch = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SmartisanNavigationBar(
+                title: openedPlaylist?.name ?? "在线音乐",
+                showsBack: openedPlaylist != nil,
+                onBack: { openedPlaylist = nil },
+                trailing: AnyView(
+                    HStack(spacing: 0) {
+                        if store.loggedIn, openedPlaylist == nil {
+                            Button { showSearch = true } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.plain)
+                            Button { store.syncAll() } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                )
+            )
+
+            if !store.loggedIn {
+                NetEaseLoginPanel()
+            } else if let playlist = openedPlaylist {
+                OnlinePlaylistDetailView(playlist: playlist)
+            } else {
+                onlineRoot
+            }
+        }
+        .background(Color.white)
+        .sheet(isPresented: $showSearch) {
+            OnlineSearchView()
+        }
+        .onAppear {
+            if store.loggedIn { store.checkSession(autoSync: store.snapshot.updatedAt == .distantPast) }
+        }
+    }
+
+    private var onlineRoot: some View {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(Color(red: 0.95, green: 0.92, blue: 0.92))
+                        Image(systemName: "person.fill")
+                            .foregroundColor(Color(uiColor: Smartisan.accent))
+                    }
+                    .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.nickname.isEmpty ? "网易云账号" : store.nickname)
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                        Text(store.syncing ? "正在同步…" : (store.lastSyncedAt.map { "上次同步 " + Self.timeText($0) } ?? "还没同步"))
+                            .font(.system(size: 12))
+                            .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+
+            Section {
+                row(title: "每日推荐", subtitle: "\(store.snapshot.daily.count) 首", icon: "calendar") {
+                    player.play(songs: store.snapshot.daily, startIndex: 0)
+                }
+                row(title: "我喜欢的音乐", subtitle: "\(store.snapshot.liked.count) 首", icon: "heart.fill") {
+                    player.play(songs: store.snapshot.liked, startIndex: 0)
+                }
+                row(title: "我的音乐云盘", subtitle: "\(store.snapshot.cloud.count) 首", icon: "cloud.fill") {
+                    player.play(songs: store.snapshot.cloud, startIndex: 0)
+                }
+            }
+
+            if !store.snapshot.createdPlaylists.isEmpty {
+                Section(header: Text("我创建的歌单").font(.system(size: 12)).foregroundColor(Color(uiColor: Smartisan.secondaryText))) {
+                    ForEach(store.snapshot.createdPlaylists) { playlist in
+                        Button {
+                            openedPlaylist = playlist
+                        } label: {
+                            HStack(spacing: 12) {
+                                CoverView(url: playlist.coverURL, size: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(playlist.name)
+                                        .font(.system(size: 16))
+                                        .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                                        .lineLimit(1)
+                                    Text("\(store.songs(in: playlist).count) 首")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(uiColor: Smartisan.divider))
+                            }
+                            .frame(height: 56)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if let error = store.errorText {
+                Section { Text(error).font(.system(size: 12)).foregroundColor(.red) }
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    private func row(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 17))
+                    .foregroundColor(Color(uiColor: Smartisan.accent))
+                    .frame(width: 32)
+                Text(title)
+                    .font(.system(size: 16))
+                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                Spacer(minLength: 0)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+            }
+            .frame(height: 52)
+        }
+        .buttonStyle(.plain)
+    }
+
+    static func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+/// 歌单二级页：曲目列表，点一首播整列。
+struct OnlinePlaylistDetailView: View {
+    var playlist: NetEasePlaylist
+    @ObservedObject private var store = OnlineStore.shared
+    @ObservedObject private var player = PlayerEngine.shared
+    @State private var loading = false
+
+    var body: some View {
+        Group {
+            if loading && store.songs(in: playlist).isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.songs(in: playlist).isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 34))
+                        .foregroundColor(Color(uiColor: Smartisan.divider))
+                    Text("这个歌单还没有同步到本机")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                    Button("立即同步") { Task { await refresh() } }
+                        .font(.system(size: 13))
+                        .foregroundColor(Color(uiColor: Smartisan.accent))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(store.songs(in: playlist).enumerated()), id: \.element.id) { index, song in
+                        SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
+                            player.play(songs: store.songs(in: playlist), startIndex: index)
+                            NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
+                        }
+                        .listRowInsets(EdgeInsets())
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .onAppear {
+            if store.songs(in: playlist).isEmpty { Task { await refresh() } }
+        }
+    }
+
+    private func refresh() async {
+        guard playlist.id > 0 else { return }
+        loading = true
+        let songs = await NetEaseAPI.playlistTracks(playlistId: playlist.id)
+        store.cacheTracks(playlistId: playlist.id, songs: songs)
+        loading = false
+    }
+}
+
+/// 登录面板：扫码 / 验证码二选一。
+struct NetEaseLoginPanel: View {
+    @ObservedObject private var store = OnlineStore.shared
+    @State private var mode = 0
+    @State private var qrImage: UIImage?
+    @State private var qrHint = "正在获取登录二维码…"
+    @State private var qrKey = ""
+    @State private var pollTask: Task<Void, Never>?
+    @State private var phone = ""
+    @State private var captcha = ""
+    @State private var cooldown = 0
+    @State private var sending = false
+    @State private var errorText: String?
+    @State private var statusText: String?
+    @State private var cooldownTask: Task<Void, Never>?
+    @State private var loggedIn = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Text("登录网易云")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(Color(uiColor: Smartisan.primaryText))
+                    .padding(.top, 24)
+                Text("登录后可听每日推荐、我喜欢的音乐和你的歌单。账号凭证只保存在本机。")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+
+                Picker("", selection: $mode) {
+                    Text("扫码登录").tag(0)
+                    Text("验证码登录").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 24)
+                .onChange(of: mode) { newValue in
+                    if newValue == 0 { startQRLogin() } else { pollTask?.cancel() }
+                }
+
+                if mode == 0 {
+                    qrPanel
+                } else {
+                    captchaPanel
+                }
+
+                if let statusText {
+                    Text(statusText).font(.system(size: 12)).foregroundColor(Color(uiColor: Smartisan.accent))
+                }
+                if let errorText {
+                    Text(errorText).font(.system(size: 12)).foregroundColor(.red)
+                }
+            }
+            .padding(.bottom, 40)
+        }
+        .onAppear { if mode == 0 { startQRLogin() } }
+        .onDisappear { pollTask?.cancel() }
+    }
+
+    private var qrPanel: some View {
+        VStack(spacing: 12) {
+            if let qrImage {
+                Image(uiImage: qrImage)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 200, height: 200)
+                    .padding(12)
+                    .background(Color.white)
+                    .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
+            } else {
+                ProgressView().frame(width: 200, height: 200)
+            }
+            Text(qrHint)
+                .font(.system(size: 12))
+                .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+            Button("重新获取二维码") { startQRLogin() }
+                .font(.system(size: 13))
+                .foregroundColor(Color(uiColor: Smartisan.accent))
+        }
+    }
+
+    private var captchaPanel: some View {
+        VStack(spacing: 12) {
+            TextField("手机号", text: $phone)
+                .keyboardType(.numberPad)
+                .textFieldStyle(.plain)
+                .padding(12)
+                .background(Color(white: 0.97))
+                .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
+                .padding(.horizontal, 24)
+            HStack(spacing: 8) {
+                TextField("短信验证码", text: $captcha)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.plain)
+                    .padding(12)
+                    .background(Color(white: 0.97))
+                    .overlay(Rectangle().stroke(Color(uiColor: Smartisan.divider), lineWidth: 0.5))
+                Button(cooldown > 0 ? "\(cooldown)s" : (sending ? "发送中…" : "获取验证码")) {
+                    sendCaptcha()
+                }
+                .font(.system(size: 13))
+                .foregroundColor(Color(uiColor: Smartisan.accent))
+                .frame(width: 96, height: 44)
+                .disabled(cooldown > 0 || sending)
+            }
+            .padding(.horizontal, 24)
+            Button("登录") { loginWithCaptcha() }
+                .font(.system(size: 15))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(Color(uiColor: Smartisan.accent))
+                .padding(.horizontal, 24)
+        }
+    }
+
+    private func startQRLogin() {
+        pollTask?.cancel()
+        qrImage = nil
+        qrKey = ""
+        qrHint = "正在获取登录二维码…"
+        errorText = nil
+        pollTask = Task {
+            do {
+                let key = try await NetEaseAPI.qrKey()
+                qrKey = key
+                qrImage = Self.makeQRImage("https://music.163.com/login?codekey=\(key)")
+                qrHint = "用网易云音乐 App 扫一扫"
+                var failures = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if Task.isCancelled { return }
+                    let code: Int
+                    do {
+                        code = try await NetEaseAPI.qrCheck(key: key)
+                        failures = 0
+                    } catch {
+                        failures += 1
+                        if failures >= 5 {
+                            qrHint = "轮询失败，请重新获取二维码"
+                            return
+                        }
+                        continue
+                    }
+                    switch code {
+                    case 800:
+                        qrHint = "二维码已过期，请重新获取"
+                        return
+                    case 801:
+                        qrHint = "等待扫码…"
+                    case 802:
+                        qrHint = "已扫码，请在手机上确认登录"
+                    case 803:
+                        await finishLogin()
+                        return
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                qrHint = "二维码获取失败，请重试"
+            }
+        }
+    }
+
+    private func finishLogin() async {
+        await store.refreshIdentity()
+        if store.loggedIn {
+            qrHint = "登录成功"
+            store.syncAll()
+        } else {
+            qrHint = "登录未完成，请重试"
+        }
+    }
+
+    private func sendCaptcha() {
+        let value = phone.trimmingCharacters(in: .whitespaces)
+        guard value.count == 11 else {
+            errorText = "请先填写 11 位手机号"
+            return
+        }
+        sending = true
+        errorText = nil
+        Task {
+            let ok = await NetEaseAPI.sendCaptcha(phone: value)
+            sending = false
+            if ok {
+                statusText = "验证码已发送，请查收短信"
+                cooldown = 60
+                cooldownTask?.cancel()
+                cooldownTask = Task {
+                    while cooldown > 0 && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        cooldown -= 1
+                    }
+                }
+            } else {
+                errorText = "验证码发送失败：网易云风控拦截，建议改用扫码登录"
+            }
+        }
+    }
+
+    private func loginWithCaptcha() {
+        let phoneValue = phone.trimmingCharacters(in: .whitespaces)
+        let codeValue = captcha.trimmingCharacters(in: .whitespaces)
+        guard phoneValue.count == 11, codeValue.count >= 4 else {
+            errorText = "手机号或验证码不完整"
+            return
+        }
+        errorText = nil
+        Task {
+            let ok = await NetEaseAPI.loginByCaptcha(phone: phoneValue, captcha: codeValue)
+            if ok {
+                await finishLogin()
+            } else {
+                errorText = "登录失败，请检查验证码是否过期"
+            }
+        }
+    }
+
+    static func makeQRImage(_ text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
+/// 在线搜索
+struct OnlineSearchView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var player = PlayerEngine.shared
+    @State private var keyword = ""
+    @State private var results: [NetEaseSong] = []
+    @State private var searching = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("搜索歌曲", text: $keyword)
+                    .textFieldStyle(.plain)
+                    .padding(10)
+                    .background(Color(white: 0.96))
+                    .onSubmit { search() }
+                Button("搜索") { search() }
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(uiColor: Smartisan.accent))
+                Button("关闭") { dismiss() }
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+            }
+            .padding(12)
+
+            if searching {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if results.isEmpty {
+                Text("输入关键词搜索在线歌曲")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color(uiColor: Smartisan.secondaryText))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(results.enumerated()), id: \.element.id) { index, song in
+                        SongRow(song: song, isCurrent: player.currentSong?.id == song.id) {
+                            player.play(songs: results, startIndex: index)
+                            NotificationCenter.default.post(name: .openPlayerRequested, object: nil)
+                            dismiss()
+                        }
+                        .listRowInsets(EdgeInsets())
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+
+    private func search() {
+        let value = keyword.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return }
+        searching = true
+        Task {
+            results = await NetEaseAPI.searchSongs(value)
+            searching = false
+        }
+    }
+}

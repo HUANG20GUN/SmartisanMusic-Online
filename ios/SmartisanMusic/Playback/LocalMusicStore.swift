@@ -1,0 +1,37 @@
+import AVFoundation
+import Foundation
+
+/// 本地导入音乐：文件放在 Documents/LocalMusic，列表按文件名生成条目。
+enum LocalMusicStore {
+    static func folder() -> URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent("LocalMusic", isDirectory: true)
+    }
+
+    static func loadSongs() -> [NetEaseSong] {
+        let folder = folder()
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: nil
+        ) else { return [] }
+        let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "flac", "aiff", "caf"]
+        return files
+            .filter { audioExtensions.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { url in
+                let asset = AVURLAsset(url: url)
+                let durationMs = Int64(CMTimeGetSeconds(asset.duration) * 1000)
+                return NetEaseSong(
+                    id: Int64(url.path.hashValue) | 1 << 62,
+                    name: url.deletingPathExtension().lastPathComponent,
+                    artist: "本地导入",
+                    album: "",
+                    coverURL: "",
+                    durationMs: durationMs > 0 ? durationMs : 0,
+                    localFilePath: url.path
+                )
+            }
+    }
+
+    static func count() -> Int { loadSongs().count }
+}

@@ -1,5 +1,7 @@
 # 锤子音乐复刻 · 网易云在线版
 
+> **iOS 版**：仓库内 `ios/` 子工程用 SwiftUI 重写了同一套体验（iOS 16+，XcodeGen，零第三方依赖），支持网易云扫码/验证码登录、每日推荐、我喜欢、自建歌单、云盘、搜索、在线播放、逐字歌词、锁屏控制与 CarPlay，由 `.github/workflows/ios.yml` 出未签名 IPA。安卓工程与它互不影响。详见 [ios/README-iOS.md](ios/README-iOS.md)。
+
 > 本仓库是 [Mangi-11/SmartisanMusic-Revived](https://github.com/Mangi-11/SmartisanMusic-Revived) 的衍生工程，基于上游 `main@54040e7`，在其基础上新增网易云音乐在线能力，未改动上游的本地播放链路。
 >
 > **本仓库追加的部分**

@@ -1,0 +1,92 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SmartisanMusic.xcodeproj \
+            -scheme SmartisanMusic \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            build 2>&1 | tee build.log
+
+      - name: Package unsigned IPA (standard)
+        working-directory: ios
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/SmartisanMusic.app"
+          ls -la "$APP"
+          rm -rf pkg-standard && mkdir -p pkg-standard/Payload
+          cp -R "$APP" pkg-standard/Payload/
+          # 普通版不带 CarPlay 场景声明：去掉 CarPlay scene 配置，其余保持一致
+          /usr/libexec/PlistBuddy -c "Delete :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication" \
+            "pkg-standard/Payload/SmartisanMusic.app/Info.plist" || true
+          rm -f pkg-standard/Payload/SmartisanMusic.app/SmartisanMusic.entitlements
+          cd pkg-standard && zip -qry ../SmartisanMusic-iOS-unsigned.ipa Payload
+
+      - name: Package unsigned IPA (CarPlay)
+        working-directory: ios
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/SmartisanMusic.app"
+          rm -rf pkg-carplay && mkdir -p pkg-carplay/Payload
+          cp -R "$APP" pkg-carplay/Payload/
+          # 保留 CarPlay scene 配置，并把 entitlement 文件放进包内，方便安稳签时选用
+          cp SmartisanMusic/SmartisanMusic.entitlements pkg-carplay/Payload/SmartisanMusic.app/SmartisanMusic.entitlements
+          cd pkg-carplay && zip -qry ../SmartisanMusic-iOS-CarPlay-unsigned.ipa Payload
+
+      - name: Verify packages
+        working-directory: ios
+        run: |
+          ls -lh *.ipa
+          unzip -l SmartisanMusic-iOS-unsigned.ipa | head -20
+          unzip -l SmartisanMusic-iOS-CarPlay-unsigned.ipa | head -20
+
+      - name: Upload IPAs
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartisanMusic-iOS-unsigned
+          path: |
+            ios/SmartisanMusic-iOS-unsigned.ipa
+            ios/SmartisanMusic-iOS-CarPlay-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ios/build.log
+          if-no-files-found: warn
