@@ -23,7 +23,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             configuration.delegateClass = CarPlaySceneDelegate.self
             return configuration
         }
+        // 与 CarPlay scene 共存时必须显式给默认 app scene 指定 UIWindowScene，
+        // 否则系统在「点灵动岛正在播放卡片回到 App」时匹配不到可连接的 window scene，
+        // 表现为点了没反应（不创建 window，也不报错）。
         let configuration = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        configuration.sceneClass = UIWindowScene.self
         configuration.delegateClass = SceneDelegate.self
         return configuration
     }

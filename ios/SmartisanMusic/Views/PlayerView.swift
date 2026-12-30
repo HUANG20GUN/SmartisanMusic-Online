@@ -63,7 +63,7 @@ struct PlayerView: View {
             VStack(spacing: 0) {
                 header
                 progressRow
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 51.3 / 360 * UIScreen.main.bounds.width)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
                 if showLyrics {
@@ -74,7 +74,7 @@ struct PlayerView: View {
                 controls
                     .padding(.bottom, 4)
                 volumeBar
-                    .padding(.horizontal, 26)
+                    .padding(.horizontal, 26.5 / 360 * UIScreen.main.bounds.width)
                     .padding(.top, 16)
                     .padding(.bottom, 6)
             }
@@ -174,7 +174,7 @@ struct PlayerView: View {
             Text(timeText(displayPositionMs))
                 .font(.system(size: 12))
                 .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                .frame(width: 44, alignment: .leading)
+                .frame(width: 40, alignment: .leading)
             GrooveProgressBar(
                 progress: currentProgress,
                 onEditingChanged: { editing in
@@ -190,11 +190,11 @@ struct PlayerView: View {
                     progressDragValue = value * Double(max(player.durationMs, 1))
                 }
             )
-            .frame(height: 20)
+            .frame(height: 18)
             Text("-" + timeText(max(player.durationMs - displayPositionMs, 0)))
                 .font(.system(size: 12))
                 .foregroundColor(Color(uiColor: Smartisan.secondaryText))
-                .frame(width: 50, alignment: .trailing)
+                .frame(width: 46, alignment: .trailing)
         }
     }
 
@@ -202,20 +202,21 @@ struct PlayerView: View {
 
     private var turntableArea: some View {
         GeometryReader { proxy in
-            let diameter = min(proxy.size.width, proxy.size.height / stageHeightRatio)
-            VStack(spacing: 0) {
-                ZStack(alignment: .topTrailing) {
-                    turntable(diameter: diameter)
-                    needle(diameter: diameter)
-                }
-                .overlay(alignment: .topLeading) {
-                    moreButton(diameter: diameter)
-                }
-                .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 16)
-                Spacer(minLength: 0)
+            // 盘径 = 屏宽 87%（安卓截图黑胶占屏宽 1253/1440 = 87%），高度不够时按高度收
+            let byWidth = proxy.size.width * 0.87
+            let byHeight = proxy.size.height / stageHeightRatio * 0.87
+            let diameter = min(byWidth, byHeight)
+            ZStack(alignment: .topTrailing) {
+                turntable(diameter: diameter)
+                needle(diameter: diameter)
+                    .padding(.top, diameter * 25.5 / 360)
+                    .padding(.trailing, diameter * 2.5 / 360)
             }
+            .overlay(alignment: .topLeading) {
+                moreButton(diameter: diameter)
+            }
+            .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -226,12 +227,15 @@ struct PlayerView: View {
     }
 
     private func turntable(diameter: CGFloat) -> some View {
-        ZStack {
+        // playing_lp.png 1080×1070，可见黑胶直径 911px（84.35%），按此放大让盘本身正好等于 diameter
+        let figureWidth = diameter / (911.0 / 1080.0)
+        let figureHeight = figureWidth * 1070.0 / 1080.0
+        return ZStack {
             if let base = Smartisan.image("playing_lp") {
                 Image(uiImage: base)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: diameter, height: diameter * 1070.0 / 1080.0)
+                    .frame(width: figureWidth, height: figureHeight)
             } else {
                 Circle().fill(Color(white: 0.12))
             }
@@ -303,38 +307,24 @@ struct PlayerView: View {
         return player.positionMs > 0 || player.isPlaying ? 12 + 22.3 * currentProgress : 0
     }
 
-    /// 唱针照安卓：整体宽 73.3/360、高 310/360 盘径，右距 2.5/360、上距 25.5/360，
-    /// 绕枢轴 (48, 28) 旋转（占针框 48/73.3、28/310 处）。
+    /// 唱针：底座（needle_base 柔光圆 + needle_top 内圈）、针臂（needle_arm 九宫格拉伸）、
+    /// 针头三件在资源里已经合成一张整图 needle_full.png（293×1240 = 73.3dp×310dp @4x），
+    /// 底座圆心与枢轴重合在 (48, 28)dp，整图绕这一点旋转，三者不会再脱节。
     private func needle(diameter: CGFloat) -> some View {
         let w = diameter * 73.3 / 360
         let h = diameter * 310.0 / 360
-        return ZStack(alignment: .top) {
-            if let baseImage = Smartisan.image("needle_base") {
-                Image(uiImage: baseImage)
+        return Group {
+            if let whole = Smartisan.image("needle_full") {
+                Image(uiImage: whole)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: w * 0.62)
+            } else {
+                Color.clear
             }
-            VStack(spacing: -h * 0.012) {
-                if let top = Smartisan.image("needle_top") {
-                    Image(uiImage: top)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: w * 0.56)
-                }
-                if let arm = Smartisan.image("needle_arm") {
-                    Image(uiImage: arm)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: w * 0.30)
-                }
-            }
-            .padding(.top, h * 0.06)
         }
-        .frame(width: w, height: h, alignment: .top)
-        .shadow(color: .black.opacity(0.22), radius: 6, x: 2, y: 4)
+        .frame(width: w, height: h)
         .rotationEffect(.degrees(needleAngle), anchor: UnitPoint(x: 48.0 / 73.3, y: 28.0 / 310.0))
-        .offset(x: -diameter * 2.5 / 360, y: diameter * 25.5 / 360)
+        .animation(scratchActive ? nil : .easeInOut(duration: 0.22), value: needleAngle)
         .allowsHitTesting(false)
     }
 
@@ -733,13 +723,11 @@ struct GrooveProgressBar: View {
             let width = proxy.size.width
             let knob: CGFloat = dragging ? 15 : 11
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(white: 0.905))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(Color(white: 0.845), lineWidth: 0.5)
-                    )
-                    .frame(height: 14)
+                // 凹槽：6pt 浅灰槽 + 内阴影，不做厚槽
+                Capsule()
+                    .fill(Color(white: 0.90))
+                    .overlay(Capsule().stroke(Color(white: 0.83), lineWidth: 0.5))
+                    .frame(height: 6)
                 Capsule()
                     .fill(Color(white: 0.45))
                     .frame(width: max(0, (width - 12) * progress), height: 3)
