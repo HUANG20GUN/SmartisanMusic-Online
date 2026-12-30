@@ -562,7 +562,13 @@ final class PlayerEngine: ObservableObject {
             MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
         if let artwork = currentArtwork {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
+            // 如实按原图像素报 boundsSize（歌曲封面实测 1080×1080），并按系统请求尺寸给图，
+            // 系统才敢在锁屏把封面铺满；拿小图冒充大图系统就不给全屏。
+            let pixelSize = CGSize(width: artwork.size.width * artwork.scale,
+                                   height: artwork.size.height * artwork.scale)
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: pixelSize) { requested in
+                ArtworkScaler.shared.image(artwork, fitting: requested)
+            }
         }
 
         if appActive && !carPlayConnected {
@@ -623,25 +629,30 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// 锁屏封面优先级：歌曲封面 → fallbackCover（歌单封面）→ 默认黑胶图，保证不空白。
+    /// 一律取原图（去掉 ?param= 缩略参数），云盘歌没有封面时走歌单封面/黑胶兜底。
     private func loadArtwork(for song: NetEaseSong) {
         artworkTask?.cancel()
-        let primary = song.coverURL.isEmpty ? fallbackCover : song.coverURL
+        let rawPrimary = song.coverURL.isEmpty ? fallbackCover : song.coverURL
+        let primary = CoverURLs.original(rawPrimary)
+        // 先换成高清黑胶兜底，避免切歌瞬间锁屏还挂着上一首的封面
+        currentArtwork = UIImage(named: "playing_lp")
+        updateNowPlaying()
         if let cached = ArtworkCache.shared.cachedImage(for: primary), !cached.size.equalTo(.zero) {
             currentArtwork = cached
             updateNowPlaying()
             return
         }
-        currentArtwork = UIImage(named: "playing_lp")
         artworkTask = Task {
             var image: UIImage?
             if !primary.isEmpty {
                 image = await ArtworkCache.shared.image(for: primary)
             }
-            if image == nil, !song.coverURL.isEmpty, song.coverURL != primary {
-                image = await ArtworkCache.shared.image(for: song.coverURL)
+            if image == nil, !song.coverURL.isEmpty {
+                image = await ArtworkCache.shared.image(for: CoverURLs.original(song.coverURL))
             }
             guard currentSong?.id == song.id else { return }
             currentArtwork = image ?? UIImage(named: "playing_lp")
+            // 异步加载完立刻补报给系统，锁屏全屏封面跟着换
             updateNowPlaying()
         }
     }
@@ -752,5 +763,46 @@ final class ArtworkCache {
         memory.setObject(image, forKey: url as NSString)
         try? data.write(to: file, options: .atomic)
         return image
+    }
+}
+
+/// 网易云图床的高清封面地址：剥掉已有的 `?param=` 缩略参数，直接拿原图。
+/// 实测（2026-12-30）：歌曲封面原图 1080×1080，加 `?param=200y200` 会降到 200×200，
+/// 所以锁屏要原图，不能带着缩略参数。
+enum CoverURLs {
+    static func original(_ raw: String) -> String {
+        guard !raw.isEmpty, var comps = URLComponents(string: raw) else { return raw }
+        guard var items = comps.queryItems, !items.isEmpty else { return raw }
+        let kept = items.filter { $0.name != "param" }
+        guard kept.count != items.count else { return raw }
+        items = kept
+        comps.queryItems = items.isEmpty ? nil : items
+        return comps.string ?? raw
+    }
+}
+
+/// 系统按需索取封面图：它要多大就给多大，小请求走缓存缩放，大请求（锁屏全屏）给原图。
+final class ArtworkScaler {
+    static let shared = ArtworkScaler()
+
+    private let cache = NSCache<NSString, UIImage>()
+
+    func image(_ base: UIImage, fitting size: CGSize) -> UIImage {
+        let pixel = CGSize(width: base.size.width * base.scale, height: base.size.height * base.scale)
+        let target = size.width > 1 && size.height > 1 ? size : pixel
+        // 请求尺寸已经接近原图就直接给原图，不重画
+        if target.width >= pixel.width * 0.9, target.height >= pixel.height * 0.9 {
+            return base
+        }
+        let key = "\(ObjectIdentifier(base).hashValue)-\(Int(target.width))x\(Int(target.height))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            base.draw(in: CGRect(origin: .zero, size: target))
+        }
+        cache.setObject(rendered, forKey: key)
+        return rendered
     }
 }
