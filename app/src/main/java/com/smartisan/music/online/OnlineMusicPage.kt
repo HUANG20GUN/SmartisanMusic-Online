@@ -1,5 +1,6 @@
 package com.smartisan.music.online
 
+import androidx.activity.compose.BackHandler
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -342,6 +343,16 @@ internal fun OnlineMusicPage(
                 }
                 statusText = "收藏失败，请确认登录状态是否有效"
             }
+        }
+    }
+
+    // 二级（歌单/每日推荐）按系统返回回上一层；作为底栏一级页时根页不拦截，交给系统
+    BackHandler(enabled = openedSection != null || showRootBack) {
+        if (openedSection != null) {
+            openedSection = null
+            sectionTracks = emptyList()
+        } else {
+            onClose()
         }
     }
 
