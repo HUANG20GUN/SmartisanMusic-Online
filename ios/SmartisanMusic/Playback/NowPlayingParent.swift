@@ -12,7 +12,7 @@ import Foundation
 /// 这里搬同一套机制；符号取不到（系统版本差异 / 沙盒限制）就静默跳过，不影响播放。
 enum NowPlayingParent {
     private typealias GetLocalOriginFn = @convention(c) () -> UnsafeMutableRawPointer?
-    private typealias SetParentApplicationFn = @convention(c) (UnsafeMutableRawPointer?, CFStringRef) -> Void
+    private typealias SetParentApplicationFn = @convention(c) (UnsafeMutableRawPointer?, CFString) -> Void
 
     private static let fixer: (() -> Void)? = {
         let path = "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
