@@ -42,6 +42,19 @@ class PlaylistRepository private constructor(
             }
     }
 
+    /**
+     * 清掉 0.5.0 时期把网易云歌单写进本地库留下的残留。
+     * 只删 id 以 netease- 开头的同步歌单与在线曲目缓存，用户自建歌单不受影响。
+     */
+    suspend fun purgeSyncedOnlinePlaylists() = database.withTransaction {
+        val ids = playlistDao.getSyncedOnlinePlaylistIds().toSet()
+        if (ids.isNotEmpty()) {
+            playlistDao.deleteEntriesOfPlaylists(ids)
+            playlistDao.deletePlaylists(ids)
+        }
+        database.onlineTrackDao().clearAll()
+    }
+
     suspend fun suggestNextUntitledName(): String {
         return nextUntitledPlaylistName(
             existingNames = playlistDao.getPlaylistNames(),

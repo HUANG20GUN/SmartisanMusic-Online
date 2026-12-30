@@ -12,8 +12,8 @@ android {
         applicationId = "app.smartisanmusic.revived"
         minSdk = 27
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.5.2"
+        versionCode = 11
+        versionName = "0.5.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

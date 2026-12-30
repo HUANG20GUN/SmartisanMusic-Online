@@ -100,6 +100,9 @@ internal interface OnlineTrackDao {
 
     @Query("DELETE FROM online_tracks WHERE source = :source")
     suspend fun deleteBySource(source: String)
+
+    @Query("DELETE FROM online_tracks")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -169,6 +172,13 @@ internal interface PlaylistDao {
 
     @Query("DELETE FROM user_playlists WHERE playlistId IN (:playlistIds)")
     suspend fun deletePlaylists(playlistIds: Set<String>)
+
+    /** 早期版本把网易云歌单同步成了本地歌单，这里筛出那批残留。 */
+    @Query("SELECT playlistId FROM user_playlists WHERE playlistId LIKE 'netease-%'")
+    suspend fun getSyncedOnlinePlaylistIds(): List<String>
+
+    @Query("DELETE FROM user_playlist_entries WHERE playlistId IN (:playlistIds)")
+    suspend fun deleteEntriesOfPlaylists(playlistIds: Set<String>)
 
     @Query(
         """

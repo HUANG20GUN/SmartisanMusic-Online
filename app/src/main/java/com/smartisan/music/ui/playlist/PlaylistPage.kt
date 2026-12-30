@@ -39,6 +39,11 @@ import com.smartisan.music.data.playlist.PlaylistCreateResult
 import com.smartisan.music.data.playlist.PlaylistRenameResult
 import com.smartisan.music.data.playlist.PlaylistRepository
 import com.smartisan.music.data.playlist.UserPlaylistDetail
+import com.smartisan.music.online.NetEaseApi
+import com.smartisan.music.online.NetEasePlaylist
+import com.smartisan.music.online.NetEaseSession
+import com.smartisan.music.online.NetEaseStreamResolver
+import com.smartisan.music.online.toMediaItem
 import com.smartisan.music.playback.LocalPlaybackBrowser
 import com.smartisan.music.playback.replaceQueueAndPlay
 import com.smartisan.music.playback.replaceQueueAndPlayShuffled
@@ -116,6 +121,66 @@ internal fun PlaylistPage(
         remember(visibleSongs) {
             visibleSongs.associateBy(MediaItem::mediaId)
         }
+
+    // 在线（网易云）歌单只作为「歌单条目」展示在首页，点进去才按需拉曲目，不写本地库、不合并曲目列表
+    var onlinePlaylists by remember { mutableStateOf<List<NetEasePlaylist>>(emptyList()) }
+    var onlinePlaylistsLoaded by remember { mutableStateOf(false) }
+    var onlineLoadingPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var netEaseLoggedIn by remember { mutableStateOf(NetEaseSession.isLoggedIn) }
+    // 每次进入这一页都重新读登录态与歌单，刚在「更多 - 在线音乐」里登录或新建歌单后回来就能看到
+    LaunchedEffect(active) {
+        if (!active) {
+            return@LaunchedEffect
+        }
+        netEaseLoggedIn = NetEaseSession.isLoggedIn
+        if (!netEaseLoggedIn) {
+            onlinePlaylists = emptyList()
+            onlinePlaylistsLoaded = true
+            return@LaunchedEffect
+        }
+        val fetched = runCatching { NetEaseApi.myPlaylists() }.getOrNull()
+        if (fetched != null) {
+            onlinePlaylists = fetched
+            onlinePlaylistsLoaded = true
+        }
+    }
+    fun playOnlinePlaylist(playlist: NetEasePlaylist) {
+        if (onlineLoadingPlaylistId != null) {
+            return
+        }
+        onlineLoadingPlaylistId = playlist.id
+        scope.launch {
+            try {
+                val songs = runCatching { NetEaseApi.playlistTracks(playlist.id) }.getOrNull()
+                if (songs.isNullOrEmpty()) {
+                    Toast.makeText(context, "这个歌单暂时拉不到歌曲", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val urls =
+                    runCatching { NetEaseApi.songUrls(songs.map { it.id }) }
+                        .getOrDefault(emptyMap())
+                val playable =
+                    if (urls.isEmpty()) songs else songs.filter { urls.containsKey(it.id) }
+                if (playable.isEmpty()) {
+                    Toast.makeText(context, "这个歌单里的歌当前都不可播放", Toast.LENGTH_SHORT)
+                        .show()
+                    return@launch
+                }
+                playable.forEach { song ->
+                    urls[song.id]?.let { url -> NetEaseStreamResolver.remember(song.id, url) }
+                }
+                browser.replaceQueueAndPlay(playable.map { it.toMediaItem() }, 0)
+                Toast.makeText(
+                        context,
+                        "${playlist.name}：${playable.size} 首歌",
+                        Toast.LENGTH_SHORT,
+                    )
+                    .show()
+            } finally {
+                onlineLoadingPlaylistId = null
+            }
+        }
+    }
 
     var target by remember { mutableStateOf<PlaylistTarget?>(null) }
     var rootEditMode by remember { mutableStateOf(false) }
@@ -287,6 +352,10 @@ internal fun PlaylistPage(
                         PlaylistRootPage(
                             active = active,
                             playlists = playlists,
+                            onlinePlaylists = onlinePlaylists,
+                            onlinePlaylistsVisible = netEaseLoggedIn && onlinePlaylistsLoaded,
+                            onlineLoadingPlaylistId = onlineLoadingPlaylistId,
+                            onOnlinePlaylistClick = ::playOnlinePlaylist,
                             editMode = rootEditMode,
                             selectedPlaylistIds = selectedPlaylistIds,
                             onCreatePlaylist = {
