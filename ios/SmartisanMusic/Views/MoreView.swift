@@ -78,6 +78,7 @@ struct MoreView: View {
             .listStyle(.insetGrouped)
         }
         .background(Color.white)
+        .onAppear { importedCount = LocalMusicStore.count() }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.audio],
@@ -135,6 +136,7 @@ struct MoreView: View {
             }
         }
         importedCount = LocalMusicStore.count()
+        LocalMusicStore.invalidate()
         message = imported > 0 ? "已导入 \(imported) 首，可在歌曲页播放" : "导入失败，请换一个音频文件试试"
     }
 }

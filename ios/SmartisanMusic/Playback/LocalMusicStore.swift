@@ -8,7 +8,21 @@ enum LocalMusicStore {
         return documents.appendingPathComponent("LocalMusic", isDirectory: true)
     }
 
+    private static var cache: [NetEaseSong] = []
+    private static var cachedAt: Date = .distantPast
+
+    /// 列表页会反复取，5 秒内走缓存，避免每次重绘都扫盘读时长。
     static func loadSongs() -> [NetEaseSong] {
+        if Date().timeIntervalSince(cachedAt) < 5 {
+            return cache
+        }
+        let songs = scan()
+        cache = songs
+        cachedAt = Date()
+        return songs
+    }
+
+    private static func scan() -> [NetEaseSong] {
         let folder = folder()
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: folder,
@@ -34,4 +48,8 @@ enum LocalMusicStore {
     }
 
     static func count() -> Int { loadSongs().count }
+
+    static func invalidate() {
+        cachedAt = .distantPast
+    }
 }
