@@ -22,6 +22,15 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- 全局锁死浅色：手机开黑暗模式，App 一点不变色。这是第 1 处，另两处见
+	     SceneDelegate 的 window.overrideUserInterfaceStyle 与 RootView 的 preferredColorScheme。 -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<!-- 状态栏永远深色字（配合上面的 Light，浅底深字反过来就是白字，不许出现） -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleDefault</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<!-- 单窗口 App：不支持多场景。设为 true 时 UIKit 允许为「正在播放卡片」等系统入口

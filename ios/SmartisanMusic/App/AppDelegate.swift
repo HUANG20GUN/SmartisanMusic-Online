@@ -44,6 +44,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
+        // 锁死浅色（第 2 处）：UIKit 层窗口强制 light，弹窗、菜单、键盘、搜索框都跟着变浅色
+        window.overrideUserInterfaceStyle = .light
         let root = RootView()
         window.rootViewController = UIHostingController(rootView: root)
         window.makeKeyAndVisible()
@@ -123,6 +125,8 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: banner)
+        // 锁死浅色（第 3 处）：SwiftUI 根视图强制 light，所有子视图与弹出的页面都按浅色渲染
+        .preferredColorScheme(.light)
         .onReceive(PlayerEngine.shared.$statusText.compactMap { $0 }) { text in
             showBanner(text)
         }
@@ -131,6 +135,7 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView()
+                .preferredColorScheme(.light)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openPlayerRequested)) { _ in
             showPlayer = true
